@@ -1,0 +1,58 @@
+# LMD Fiducial Matching Tool — QC threshold configuration
+#
+# All values here are PLACEHOLDERS documented in
+# plans/LMD_fiducial_matching_development_plan.md Section 5 (Open Questions).
+# They must be tuned against real instrument repeatability data before
+# relying on this tool for actual dissections.
+#
+# "defaults" apply to every instrument unless overridden in that
+# instrument's block under "instruments". CLI flags (where available)
+# take precedence over both.
+
+defaults:
+  # Residual RMS threshold (LMD units, e.g. micrometers). Needs real
+  # instrument noise/repeatability data to tune (see Section 1.2.3 note).
+  residual_rms_threshold: 1.0
+
+  # LOO-CV accuracy threshold = tolerance_fraction * --target-radius
+  # (operator-supplied per-run, not a config value — see CLI --target-radius).
+  # 1.0 = warn if estimated interior error exceeds the full target radius.
+  tolerance_fraction: 1.0
+
+  # Recovered affine-transform parameter sanity ranges.
+  scale_range: [0.001, 1000.0]
+  rotation_range: [-180.0, 180.0]
+  shear_range: [-45.0, 45.0]
+
+  # Correspondence decisiveness margin threshold = margin_fraction * R_worst_case.
+  # This is a PURE GEOMETRY fraction (Section 1.2.3) — it does NOT need
+  # instrument noise calibration, unlike residual_rms_threshold above.
+  margin_fraction: 0.5
+
+  # LMD physical working-area bounds (LMD units).
+  lmd_working_area_bounds:
+    x_min: 0.0
+    x_max: 200000.0
+    y_min: 0.0
+    y_max: 200000.0
+
+  # Whether this instrument/reference is expected to produce a mirrored
+  # fiducial constellation relative to the LMD frame (Section 1.2.1).
+  expected_flip: false
+
+  # Degeneracy/collinearity check: max acceptable condition number.
+  max_condition_number: 1.0e6
+
+  # Measured-vs-intended check (Section 2.6): max acceptable residual of
+  # the best-fit rotation+translation (no reflection) alignment, AFTER
+  # correspondence resolution. NOT a raw coordinate-offset threshold.
+  rigid_residual_threshold: 1.0
+
+instruments:
+  palmrobo:
+    expected_flip: false
+  generic_csv:
+    expected_flip: false
+    # Any key here overrides the corresponding "defaults" value for this
+    # instrument only, e.g.:
+    # residual_rms_threshold: 2.0

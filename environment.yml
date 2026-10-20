@@ -1,0 +1,12 @@
+name: lmd-fiducial-matching
+channels:
+  - conda-forge
+dependencies:
+  - python>=3.10
+  - numpy
+  - scikit-image>=0.26
+  - pyyaml
+  - matplotlib
+  - pytest
+  - black
+  - pip

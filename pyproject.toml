@@ -1,0 +1,26 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "lmd-fiducial-matching"
+version = "0.1.0"
+description = "Coordinate correlation and co-registration tool for correlative microscopy with LMD instruments"
+requires-python = ">=3.10"
+dependencies = [
+    "numpy",
+    "scikit-image",
+    "pyyaml",
+    "matplotlib",
+]
+
+[project.scripts]
+lmd-register = "lmd_fiducial_matching.cli:main"
+lmd-preview-qc = "lmd_fiducial_matching.cli:preview_main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.black]
+line-length = 88
+target-version = ["py310"]
