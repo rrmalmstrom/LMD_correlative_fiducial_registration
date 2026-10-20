@@ -3,39 +3,182 @@
 This file tracks implementation progress against the plan at
 [`plans/LMD_fiducial_matching_development_plan.md`](plans/LMD_fiducial_matching_development_plan.md:1).
 
-**How to resume work**: Find the first `[ ]` (pending) item below. All items
-above it marked `[x]` are complete and tested (verify with `pytest`). Read the
-corresponding section in the plan document for full implementation details
-before continuing.
+**CRITICAL — HOW TO RESUME WORK (read this first):**
+1. Read the plan document above in full — it is the authoritative spec for
+   every function signature, design decision, and acceptance criterion.
+   Every phase/item number below (e.g. "1.8", "2.3") refers to a specific
+   subsection in that plan (Section 4 "Phased task list").
+2. Find the first unchecked `[ ]` item below. Items above it marked `[x]`
+   are implemented AND passing tests (verify with the pytest command below).
+3. Read `src/lmd_fiducial_matching/core.py` (or whichever module the
+   pending item targets) to see exactly what's already implemented.
+4. Read `tests/test_core.py` (or the relevant test file) to see what's
+   already tested, and continue the SAME TDD pattern: write a failing
+   test first (red), then implement the minimal code to pass (green).
+5. Run tests with:
+   `conda run -n lmd-fiducial-matching pytest tests/ -v`
+   (The conda env `lmd-fiducial-matching` already exists and is fully
+   set up — python 3.14, scikit-image 0.26.0 confirmed to have
+   `AffineTransform.from_estimate`, numpy, pyyaml, matplotlib, pytest,
+   black all installed. Package is pip-installed editable.)
+6. This repo IS a git repo (`git init` already run, first commits made).
+   Commit after each logical TDD unit completes with passing tests.
 
-**Environment**: conda env `lmd-fiducial-matching` created and verified
-(scikit-image 0.26.0 confirmed to have `AffineTransform.from_estimate`,
-per Context7 lookup — pinned `scikit-image>=0.26` in environment.yml so the
-new, non-deprecated API is always used). Activate with
-`conda activate lmd-fiducial-matching`, or run commands via
-`conda run -n lmd-fiducial-matching <cmd>`. Package installed editable
-(`pip install -e .`); `import lmd_fiducial_matching` confirmed working;
-`pytest` runs cleanly (exit code 5 = no tests collected yet, expected).
+**WORKING STYLE / CONVENTIONS ESTABLISHED SO FAR (do not deviate):**
+- TDD strictly: write failing test(s) → confirm red (run pytest, see
+  ImportError or AssertionError) → implement → confirm green → commit.
+- Functional style, NOT OOP: all data containers are `typing.NamedTuple`
+  subclasses with ZERO methods (e.g. `Point`, `TransformResult`,
+  `LooCvResult`). ALL behavior lives in free (module-level) functions.
+  No mutation of input arguments — functions return NEW objects/lists.
+- Every function/class has a docstring explaining WHY (not just what),
+  cross-referencing the plan section number when the rationale lives there.
+- Error messages must be specific/descriptive (fail-loudly philosophy
+  from the plan) — e.g. "LMD fiducial reference file has only 3
+  fiducial(s); at least 4 are required..." not a generic ValueError.
 
-Last updated: 2026-10-20
+**PHASE 1.8 STATUS: COMPLETE.** (Resolved 2026-10-20, see "Notes /
+decisions" entry below for the full story — the two-coordinate-frame
+redesign described below WAS carried out correctly in `core.py`; the
+only remaining issue was one test's flawed assertion, now fixed.)
+
+Phase 1.8 (`leave_one_out_cv`) in `src/lmd_fiducial_matching/core.py` now
+has the correct two-coordinate-frame signature
+`leave_one_out_cv(src_fiducials: list[Point], dst_fiducials: list[Point]) -> LooCvResult`,
+mirroring `fit_affine_transform(src_points, dst_points)`'s pattern. This
+fixed a real earlier design bug where a single-point-list signature
+internally did `fit_affine_transform(remaining, remaining)` (fitting a
+point list to itself) — always a perfect/identity-like fit regardless of
+input, unable to ever detect anything wrong. The correct algorithm: hold
+out fiducial i's pair (both its src coord AND its dst coord), refit
+src->dst affine transform on the remaining N-1 pairs, feed fiducial i's
+SRC coordinate through that refit transform, and compare the PREDICTED
+dst coordinate to fiducial i's ACTUAL dst coordinate — the gap is the
+LOO error. Center-point identification (centroid-distance heuristic) is
+based on `dst_fiducials` (the LMD frame, where the physical
+corners+center layout is defined).
+
+All 5 tests in the "1.8 Leave-one-out cross-validation" section of
+`tests/test_core.py` pass, including a parametrized
+`test_leave_one_out_cv_detects_nonlinear_deviation_at_held_out_point[0..4]`
+(5 sub-tests, one per fiducial position being the "bad" one) — see the
+Notes section below for why this test needed redesigning and what
+property it actually verifies.
+
+**AFTER 1.8, continue in this order (per plan Section 4.2):**
+- 1.3 `check_constellation_shape()` — soft-warning geometric shape check
+  comparing pairwise-distance ratios between candidate and reference
+  fiducial sets (NamedTuple `ShapeCheckResult` with `passed: bool`,
+  `message: str`; never raises, just returns passed=False on mismatch).
+- 1.4 Correspondence search — brute-force `itertools.permutations` over
+  all N! orderings, fit affine transform for each, find best/second-best
+  residual; `CorrespondenceResult` NamedTuple
+  (best_assignment, best_residual, second_best_residual, margin). ALSO
+  implement `compute_r_worst_case(reference_points) -> float` (plan
+  Section 1.2.3) — permute reference_points against THEMSELVES over all
+  non-identity permutations, smallest resulting residual is R_worst_case
+  (pure function of reference geometry alone, no instrument data). Must
+  include a mirrored-instrument-view test (reflect src coords, confirm
+  correspondence search still finds correct assignment decisively) per
+  plan item 1.4's acceptance criteria.
+- 1.5 `resolve_fiducial_correspondence(candidates, reference,
+  margin_fraction, assume_yes, prompt_fn)` — orchestrates: shape-check
+  warning (non-blocking) -> correspondence search -> compute
+  threshold = margin_fraction * compute_r_worst_case(reference) -> hard
+  fail (raise) if margin <= threshold -> if best assignment disagrees
+  with naive positional order but passes threshold, call prompt_fn
+  (injectable, for testability — do NOT read real stdin in tests) for
+  y/n unless assume_yes=True (then auto-proceed + log warning) ->
+  otherwise proceed silently. Needs a `Warning`-like NamedTuple or
+  similar structured-warning return value per plan Section 2.4's
+  "Error handling" convention (not Python's `warnings` module).
+- 1.9 `save_transform()`/`load_transform()` — YAML persistence of
+  TransformResult + metadata (timestamp, input filenames, fiducial
+  names used). Round-trip test.
+- 1.10 Full Phase 1 synthetic test suite — N=4,5,6 generality tests,
+  noise-tolerance tests, all failure-path tests collected/confirmed.
+- 1.11 Exit check: full `pytest tests/test_core.py` green, this gates
+  starting Phase 2.
+
+**THEN Phase 2** (Section 4.3 of plan) — parsers.py, writer.py, config.py,
+cli.py. Key things to remember from the plan for Phase 2:
+- PALMRobo format is tab-delimited, TWO physical lines per element (main
+  data row + `.`-prefixed coordinate row `.\t{x},{y}`), name comes from
+  the `Comment` column (11th column, 0-indexed 10), NO footer section.
+  Real sample file: `simplifed_PALM_import:export_format.txt` in repo
+  root (note: there's also an OBSOLETE old sample
+  `simplified_LMD_element_list_file.csv` — do NOT use that format, it's
+  superseded, see plan Section "Source material").
+  Encoding: try UTF-8 first, fall back to cp1252 on UnicodeDecodeError
+  (real encoding not confirmed).
+- `--lmd-fiducials` and `--intended-fiducials` are ALWAYS parsed with
+  `parse_palmrobo` directly (never via instrument registry/--instrument-type,
+  since both are always exported from the LMD itself).
+  `--instrument-type` applies ONLY to `--instrument` (the non-LMD file).
+- Instrument registry: `INSTRUMENT_REGISTRY: dict[str, InstrumentSpec]`
+  (InstrumentSpec = NamedTuple with parser_fn, detect_fn). Unknown
+  instrument_type must raise ValueError listing all valid registered
+  options (not generic KeyError).
+- `--target-radius`: optional CLI arg, default 15, must be a positive
+  number (reject zero/negative immediately with clear error).
+- Measured-vs-intended check (2.6) is a FULL hard-fail check with:
+  correspondence search (reuse same machinery as 1.4/1.5)
+  + unconstrained rotation+translation-ONLY fit (NO reflection allowed,
+  unlike instrument-to-LMD fits) + fiducial-count-mismatch handling
+  (if fewer measured than intended: try excluding each intended fiducial
+  one at a time, find decisive best exclusion via same margin logic,
+  prompt operator interactively if found; if MORE measured than
+  intended: hard fail immediately, no rescue flow).
+- `lmd-preview-qc` CLI entry point (2.9) is a SEPARATE command, runs
+  while sample still on non-LMD instrument, uses intended-fiducials as
+  stand-in reference, produces NO LMD output file, only a QC report.
+  Runs residual-outlier check FIRST (name a specific bad fiducial if
+  found), THEN LOO-CV-vs-target-radius check SECOND. If LOO-CV fails
+  with no outlier found, report plainly WITHOUT claiming a diagnosis
+  (could be unlucky noise OR genuine instrument nonlinear distortion —
+  cannot tell from one run, explicitly deferred to future Phase 4 work,
+  see plan Section 5 item 7).
+
+**THEN Phase 3** (Section 4.4) — qc.py checks (3.1-3.6), plotting.py
+(3.7), reporting.py (3.8), integration tests (3.9), final consolidation
+(3.10 — full pytest + black pass).
+
+**Repo layout reminder** (already created, Phase 0 done):
+```
+src/lmd_fiducial_matching/{__init__,core,parsers,writer,qc,plotting,reporting,config,cli}.py
+tests/{__init__,test_core}.py   (more test_*.py files to be added per module)
+config/qc_thresholds.example.yaml
+environment.yml, pyproject.toml, README.md, .gitignore
+plans/LMD_fiducial_matching_development_plan.md  <- THE SPEC, read this
+```
+
+Last updated: 2026-10-20 (Phase 1.8 complete and verified green; next up
+is Phase 1.3 check_constellation_shape())
 
 ## Phase 0 — Scaffolding
-- [x] 0.1 Project scaffolding (environment.yml, pyproject.toml, .gitignore,
-      package dirs with stub modules, tests/ dir — all created; conda env
-      created and verified; editable install verified)
+- [x] 0.1 Project scaffolding (conda env `lmd-fiducial-matching` created
+      and verified; package dirs with stub/implemented modules; tests/
+      dir; editable install verified working)
 - [x] 0.2 README stub
 
-## Phase 1 — Core library (format-independent)
-- [ ] 1.1 Core data types: Point, TransformResult NamedTuples + make_point_set()
-- [ ] 1.2 determine_fiducial_count() + split_fiducials_and_targets()
+## Phase 1 — Core library (format-independent) — src/lmd_fiducial_matching/core.py
+- [x] 1.1 Point, TransformResult(placeholder-no, see below) NamedTuples +
+      make_point_set() — DONE, 7 tests passing
+- [x] 1.2 determine_fiducial_count() + split_fiducials_and_targets() —
+      DONE, tests passing
 - [ ] 1.3 check_constellation_shape() soft-warning geometric shape check
-- [ ] 1.4 Correspondence search: brute-force permutation + compute_r_worst_case()
+- [ ] 1.4 Correspondence search + compute_r_worst_case() + mirrored-view test
 - [ ] 1.5 resolve_fiducial_correspondence() full enforcement flow
-- [ ] 1.6 fit_affine_transform() + compute_residuals()
-- [ ] 1.7 apply_transform() pure function
-- [ ] 1.8 leave_one_out_cv()
+- [x] 1.6 TransformResult NamedTuple + fit_affine_transform() +
+      compute_residuals() — DONE, tests passing (uses
+      skimage.transform.AffineTransform.from_estimate, scikit-image
+      >=0.26 pinned)
+- [x] 1.7 apply_transform() pure function — DONE, tests passing
+- [x] 1.8 leave_one_out_cv() — DONE, tests passing (two-coordinate-frame
+      signature: leave_one_out_cv(src_fiducials, dst_fiducials); see
+      Notes section below for the test-design story).
 - [ ] 1.9 save_transform()/load_transform() YAML persistence
-- [ ] 1.10 Phase 1 synthetic test suite
+- [ ] 1.10 Phase 1 synthetic test suite (N=4,5,6, noise, failure paths)
 - [ ] 1.11 Phase 1 exit check: full core.py pytest suite green
 
 ## Phase 2 — Parsers, writer, orchestration
@@ -63,4 +206,46 @@ Last updated: 2026-10-20
 - [ ] 3.10 Final consolidation
 
 ## Notes / decisions made during implementation
-(Append any implementation-time decisions, deviations from plan, or discovered issues here as they occur.)
+- scikit-image pinned to >=0.26 in environment.yml because
+  `AffineTransform.from_estimate()` (the new, non-deprecated classmethod
+  API) was only introduced in 0.26.0 per Context7 lookup of scikit-image
+  release notes; the OLD `.estimate()` instance-method API is deprecated
+  starting in that same release, so we use `from_estimate` exclusively.
+- Confirmed via live Python testing in the conda env: `tform.params` is
+  the 3x3 homogeneous matrix, `tform.scale` is (sx,sy),
+  `tform.rotation` in radians, `tform.shear` in radians,
+  `np.linalg.det(tform.params[:2,:2]) < 0` correctly detects reflection.
+- Fixed a real design bug in leave_one_out_cv: it needs TWO point lists
+  (src/dst frames), not one — see the two-coordinate-frame signature
+  `leave_one_out_cv(src_fiducials, dst_fiducials)` in core.py.
+- **2026-10-20 — resolved a test-design flaw in
+  `test_leave_one_out_cv_detects_nonlinear_deviation_at_held_out_point`**
+  (found while verifying 1.8 was actually complete): after the
+  two-coordinate-frame rewrite, this one test still failed. Root cause
+  was NOT a bug in `leave_one_out_cv` — it was a false mathematical
+  assumption in the test's own assertion. The test injects a deliberate
+  perturbation into ONE fiducial's dst position (simulating a bad/
+  distorted measurement) and checks LOO-CV detects it. It additionally
+  asserted the OTHER 4 points' LOO errors stay small (<0.5), reasoning
+  "the 4 corners remain mutually affine-consistent." That's false for
+  N=5: each LOO fold only has 4 points to fit a 6-parameter affine
+  transform (just 2 spare degrees of freedom from 8 equations). Every
+  fold EXCEPT the perturbed point's own fold trains on data that
+  INCLUDES the perturbed point, so with so little redundancy, that one
+  bad point measurably contaminates every other fold's fit too (observed
+  corner errors ~3.7-6.1 units, not small). Verified numerically by
+  hand-computing all 5 LOO folds directly in the conda env, and again by
+  checking all 5 choices of "which point is bad" exhaustively.
+  **What IS always true**, verified exhaustively across all 5 positions:
+  the perturbed point's OWN LOO error exactly equals the injected
+  perturbation magnitude (sqrt(5^2+3^2) = sqrt(34) ~= 5.831), because its
+  fold is the only one mathematically guaranteed to train on fully clean
+  data. (The perturbed point's error is NOT always the *maximum* of all
+  5 errors, though — contamination of other folds can occasionally
+  exceed it, so that property was intentionally not asserted.)
+  **Fix, per user's direction**: redesigned the single test into a
+  `@pytest.mark.parametrize("bad_index", [0,1,2,3,4])` test that
+  perturbs each of the 5 fiducial positions in turn and asserts only the
+  one property that holds unconditionally: `per_point_errors[bad_name]
+  == pytest.approx(sqrt(34), abs=1e-6)`. All 5 parametrized cases pass.
+  Full suite: 32/32 tests passing.

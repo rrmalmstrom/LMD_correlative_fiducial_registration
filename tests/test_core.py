@@ -16,6 +16,8 @@ from lmd_fiducial_matching.core import (
     split_fiducials_and_targets,
     fit_affine_transform,
     compute_residuals,
+    apply_transform,
+    leave_one_out_cv,
 )
 
 
@@ -257,3 +259,209 @@ def test_compute_residuals_reflects_known_deviation():
     assert len(residuals) == 4
     assert rms > 0.0
     assert max(residuals) > 0.0
+
+
+# ---------------------------------------------------------------------------
+# 1.7 Transform application
+# ---------------------------------------------------------------------------
+
+
+def test_apply_transform_applies_known_transform_to_known_points():
+    theta = math.radians(90)
+    matrix = np.array(
+        [
+            [math.cos(theta), -math.sin(theta), 5.0],
+            [math.sin(theta), math.cos(theta), -2.0],
+            [0.0, 0.0, 1.0],
+        ]
+    )
+    transform = fit_affine_transform(
+        _points_from_xy(np.array([[0, 0], [1, 0], [0, 1], [1, 1]])),
+        _points_from_xy(
+            _apply_matrix(matrix, np.array([[0, 0], [1, 0], [0, 1], [1, 1]]))
+        ),
+    )
+
+    targets = [
+        Point(name="ROI_1", x=2.0, y=0.0, is_fiducial=False),
+        Point(name="ROI_2", x=0.0, y=3.0, is_fiducial=False),
+    ]
+    result = apply_transform(transform, targets)
+
+    expected_xy = _apply_matrix(matrix, np.array([[2.0, 0.0], [0.0, 3.0]]))
+    assert len(result) == 2
+    for pt, (ex, ey) in zip(result, expected_xy):
+        assert pt.x == pytest.approx(ex, abs=1e-8)
+        assert pt.y == pytest.approx(ey, abs=1e-8)
+
+
+def test_apply_transform_preserves_names_and_marks_not_fiducial():
+    identity_transform = fit_affine_transform(
+        _points_from_xy(np.array([[0, 0], [1, 0], [0, 1], [1, 1]])),
+        _points_from_xy(np.array([[0, 0], [1, 0], [0, 1], [1, 1]])),
+    )
+    targets = [
+        Point(name="ROI_A", x=1.0, y=1.0, is_fiducial=True),  # even if flagged True in
+        Point(name="ROI_B", x=2.0, y=2.0, is_fiducial=False),
+    ]
+    result = apply_transform(identity_transform, targets)
+
+    assert [p.name for p in result] == ["ROI_A", "ROI_B"]
+    assert all(p.is_fiducial is False for p in result)
+
+
+def test_apply_transform_does_not_mutate_input_list():
+    identity_transform = fit_affine_transform(
+        _points_from_xy(np.array([[0, 0], [1, 0], [0, 1], [1, 1]])),
+        _points_from_xy(np.array([[0, 0], [1, 0], [0, 1], [1, 1]])),
+    )
+    targets = [Point(name="ROI_1", x=1.0, y=1.0, is_fiducial=False)]
+    targets_copy = list(targets)
+
+    apply_transform(identity_transform, targets)
+
+    assert targets == targets_copy
+
+
+def test_apply_transform_empty_list_returns_empty_list():
+    identity_transform = fit_affine_transform(
+        _points_from_xy(np.array([[0, 0], [1, 0], [0, 1], [1, 1]])),
+        _points_from_xy(np.array([[0, 0], [1, 0], [0, 1], [1, 1]])),
+    )
+    assert apply_transform(identity_transform, []) == []
+
+
+# ---------------------------------------------------------------------------
+# 1.8 Leave-one-out cross-validation
+# ---------------------------------------------------------------------------
+
+
+_CONSTELLATION_5PT = np.array(
+    [
+        [0.0, 0.0],
+        [100.0, 0.0],
+        [0.0, 80.0],
+        [100.0, 80.0],
+        [45.0, 42.0],  # slightly off true-center, deliberately asymmetric
+    ]
+)
+
+
+def _mk_affine_consistent_src_dst(src_xy, matrix):
+    """Build (src_fiducials, dst_fiducials) where dst = matrix @ src
+    exactly -- i.e. perfectly affine-consistent, for near-zero-LOO tests.
+    """
+    dst_xy = _apply_matrix(matrix, src_xy)
+    src = _points_from_xy(src_xy, prefix="FID")
+    dst = _points_from_xy(dst_xy, prefix="FID")
+    return src, dst
+
+
+def test_leave_one_out_cv_identifies_center_point_by_centroid_distance():
+    theta = math.radians(20)
+    matrix = np.array(
+        [
+            [1.5 * math.cos(theta), -1.5 * math.sin(theta), 7.0],
+            [1.5 * math.sin(theta), 1.5 * math.cos(theta), -3.0],
+            [0.0, 0.0, 1.0],
+        ]
+    )
+    src, dst = _mk_affine_consistent_src_dst(_CONSTELLATION_5PT, matrix)
+    result = leave_one_out_cv(src, dst)
+
+    # The centroid of the dst constellation is close to point index 4 (the
+    # deliberately-near-center point); confirm it's identified as such.
+    assert result.center_point_name == "FID4"
+
+
+def test_leave_one_out_cv_near_zero_error_for_noise_free_affine_consistent_data():
+    # If dst is EXACTLY src run through a single affine transform, every
+    # LOO fold refits that same (noise-free) transform from 4 points and
+    # predicts the 5th perfectly -- LOO error should be ~0 for every point.
+    theta = math.radians(-10)
+    matrix = np.array(
+        [
+            [2.0 * math.cos(theta), -2.0 * math.sin(theta), -5.0],
+            [2.0 * math.sin(theta), 2.0 * math.cos(theta), 12.0],
+            [0.0, 0.0, 1.0],
+        ]
+    )
+    src, dst = _mk_affine_consistent_src_dst(_CONSTELLATION_5PT, matrix)
+    result = leave_one_out_cv(src, dst)
+
+    assert set(result.per_point_errors.keys()) == {p.name for p in dst}
+    for name, err in result.per_point_errors.items():
+        assert err == pytest.approx(0.0, abs=1e-6)
+    assert result.center_point_error == pytest.approx(0.0, abs=1e-6)
+
+
+@pytest.mark.parametrize("bad_index", [0, 1, 2, 3, 4])
+def test_leave_one_out_cv_detects_nonlinear_deviation_at_held_out_point(bad_index):
+    # src -> dst is affine-consistent for all 5 points EXCEPT the dst of
+    # ONE fiducial (bad_index), which gets a deliberate perturbation (a
+    # position no affine map of the other 4 would predict) -- simulating a
+    # single bad/distorted measurement at that one fiducial.
+    #
+    # Run this with bad_index cycling across all 5 positions (not just the
+    # center), confirming the same detection property holds no matter
+    # which specific fiducial is the bad one.
+    #
+    # The ONLY fold mathematically guaranteed to train on fully clean data
+    # is the fold that holds out the bad point itself: its training set is
+    # the OTHER 4 points, none of which were perturbed. That fold
+    # therefore recovers the exact true transform and predicts the bad
+    # point's TRUE (unperturbed) position -- so its LOO error against the
+    # perturbed ACTUAL position we supply is exactly the injected
+    # perturbation magnitude: sqrt(5^2 + 3^2) = sqrt(34) ~= 5.831.
+    #
+    # Every OTHER fold's training set, by contrast, DOES include the bad
+    # point (since only the bad point's own fold excludes it). With only 4
+    # points available per fold (6 affine parameters from 8 equations --
+    # just 2 degrees of over-determination), there isn't enough redundancy
+    # for least squares to fully "vote down" one inconsistent point, so
+    # those folds' errors are also somewhat elevated and vary with
+    # constellation geometry -- they are NOT reliably small, and are not
+    # reliably smaller than the bad point's own error either. The one
+    # property that holds exactly regardless of which point is bad is
+    # the bad point's own LOO error matching the known injected
+    # magnitude, which is what this test checks.
+    theta = math.radians(5)
+    matrix = np.array(
+        [
+            [math.cos(theta), -math.sin(theta), 1.0],
+            [math.sin(theta), math.cos(theta), 2.0],
+            [0.0, 0.0, 1.0],
+        ]
+    )
+    src_xy = _CONSTELLATION_5PT
+    dst_xy = _apply_matrix(matrix, src_xy)
+    dst_xy_perturbed = dst_xy.copy()
+    dst_xy_perturbed[bad_index] += [5.0, -3.0]
+
+    src = _points_from_xy(src_xy, prefix="FID")
+    dst = _points_from_xy(dst_xy_perturbed, prefix="FID")
+
+    result = leave_one_out_cv(src, dst)
+
+    expected_error = math.hypot(5.0, -3.0)
+    bad_name = f"FID{bad_index}"
+    assert result.per_point_errors[bad_name] == pytest.approx(
+        expected_error, abs=1e-6
+    )
+
+
+def test_leave_one_out_cv_works_for_n_equals_4():
+    src_xy = np.array([[0.0, 0.0], [10.0, 0.0], [0.0, 7.0], [10.0, 7.0]])
+    matrix = np.array([[1.0, 0.0, 3.0], [0.0, 1.0, -2.0], [0.0, 0.0, 1.0]])
+    src, dst = _mk_affine_consistent_src_dst(src_xy, matrix)
+    result = leave_one_out_cv(src, dst)
+
+    assert len(result.per_point_errors) == 4
+    assert result.center_point_name in {p.name for p in dst}
+
+
+def test_leave_one_out_cv_raises_on_mismatched_lengths():
+    src = _points_from_xy(np.array([[0, 0], [1, 0], [0, 1], [1, 1]]), prefix="FID")
+    dst = _points_from_xy(np.array([[0, 0], [1, 0], [0, 1]]), prefix="FID")
+    with pytest.raises(ValueError, match="same length"):
+        leave_one_out_cv(src, dst)

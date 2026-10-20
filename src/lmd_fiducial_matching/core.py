@@ -197,3 +197,127 @@ def compute_residuals(
     rms = float(np.sqrt(np.mean(per_point_residuals**2)))
 
     return [float(r) for r in per_point_residuals], rms
+
+
+# ---------------------------------------------------------------------------
+# 1.7 Transform application
+# ---------------------------------------------------------------------------
+
+
+def apply_transform(
+    transform: TransformResult, target_points: list[Point]
+) -> list[Point]:
+    """Apply `transform` to target_points, returning NEW Points (names
+    preserved, is_fiducial forced to False) without mutating the input.
+
+    Pure function: target_points is never modified in place.
+    """
+    if not target_points:
+        return []
+
+    xy = _points_to_xy(target_points)
+    homo = np.column_stack([xy, np.ones(len(xy))])
+    transformed_xy = (transform.matrix @ homo.T).T[:, :2]
+
+    return [
+        Point(name=p.name, x=float(x), y=float(y), is_fiducial=False)
+        for p, (x, y) in zip(target_points, transformed_xy)
+    ]
+
+
+# ---------------------------------------------------------------------------
+# 1.8 Leave-one-out cross-validation
+# ---------------------------------------------------------------------------
+
+
+class LooCvResult(NamedTuple):
+    """Leave-one-out cross-validation results.
+
+    `per_point_errors` maps each fiducial's name to its LOO prediction
+    error (Euclidean distance between the held-out point's actual
+    position and the position predicted by refitting on the remaining
+    N-1 fiducials).
+
+    `center_point_name` / `center_point_error` single out the fiducial
+    closest to the centroid of the full set -- a heuristic for "the
+    interior point," since the corner fiducials are at the extremes of
+    the working area and the center point is most sensitive to any
+    nonlinearity an affine model can't capture (see the module docstring
+    note below and plan Section 4.2, item 1.8).
+    """
+
+    per_point_errors: dict[str, float]
+    center_point_name: str
+    center_point_error: float
+
+
+def leave_one_out_cv(
+    src_fiducials: list[Point], dst_fiducials: list[Point]
+) -> LooCvResult:
+    """Leave-one-out cross-validation of the src -> dst affine
+    registration's generalization accuracy.
+
+    For each index i, hold out the pair (src_fiducials[i], dst_fiducials[i]),
+    refit the affine transform on the remaining N-1 pairs, apply that
+    refit transform to src_fiducials[i] to get a PREDICTED destination
+    position, and compare it to dst_fiducials[i]'s ACTUAL (ground-truth)
+    position. The Euclidean distance between predicted and actual is that
+    point's LOO error.
+
+    This requires TWO coordinate frames because that is the actual
+    registration problem being validated: src_fiducials are (e.g.) in the
+    non-LMD instrument's frame, dst_fiducials are in the LMD's frame, and
+    LOO-CV answers "if this fiducial were actually an unknown target
+    instead of a known reference point, how far off would the transform's
+    prediction land?" A single-point-set formulation cannot measure this,
+    since fitting a point set to itself is always a perfect/identity-like
+    fit regardless of input.
+
+    Requires N >= 4 (enforced by the caller via determine_fiducial_count;
+    this function itself just needs len(...) - 1 >= 3, the minimum for an
+    affine fit) and len(src_fiducials) == len(dst_fiducials).
+
+    The "center"/interior point is identified via a centroid-distance
+    heuristic applied to dst_fiducials (the LMD frame, where the physical
+    4-corners+1-center constellation layout is defined): the fiducial
+    closest to the centroid of the full dst set is assumed to be the
+    interior point. This is a heuristic, not metadata-driven --
+    documented explicitly since it assumes the specific
+    4-corners+1-center physical layout.
+    """
+    if len(src_fiducials) != len(dst_fiducials):
+        raise ValueError(
+            "leave_one_out_cv requires src_fiducials and dst_fiducials to "
+            f"have the same length; got {len(src_fiducials)} and "
+            f"{len(dst_fiducials)}."
+        )
+
+    n = len(src_fiducials)
+
+    per_point_errors: dict[str, float] = {}
+    for i in range(n):
+        held_out_src = src_fiducials[i]
+        held_out_dst = dst_fiducials[i]
+        remaining_src = src_fiducials[:i] + src_fiducials[i + 1 :]
+        remaining_dst = dst_fiducials[:i] + dst_fiducials[i + 1 :]
+
+        transform = fit_affine_transform(remaining_src, remaining_dst)
+        predicted = apply_transform(transform, [held_out_src])[0]
+
+        error = float(
+            np.hypot(predicted.x - held_out_dst.x, predicted.y - held_out_dst.y)
+        )
+        per_point_errors[held_out_dst.name] = error
+
+    dst_xy = _points_to_xy(dst_fiducials)
+    centroid = dst_xy.mean(axis=0)
+    distances_to_centroid = np.linalg.norm(dst_xy - centroid, axis=1)
+    center_index = int(np.argmin(distances_to_centroid))
+    center_point_name = dst_fiducials[center_index].name
+    center_point_error = per_point_errors[center_point_name]
+
+    return LooCvResult(
+        per_point_errors=per_point_errors,
+        center_point_name=center_point_name,
+        center_point_error=center_point_error,
+    )
