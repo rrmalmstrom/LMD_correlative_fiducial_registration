@@ -18,7 +18,6 @@ from lmd_fiducial_matching.core import (
     compute_residuals,
     apply_transform,
     leave_one_out_cv,
-    check_constellation_shape,
     find_best_correspondence,
     compute_r_worst_case,
 )
@@ -483,71 +482,16 @@ def test_leave_one_out_cv_raises_on_mismatched_lengths():
 
 
 # ---------------------------------------------------------------------------
-# 1.3 Geometric shape check (soft warning)
-# ---------------------------------------------------------------------------
-#
-# Uses the real fiducial constellation geometry (_CONSTELLATION_5PT, Section
-# 1.8 above) -- the actual m0-m4 points from
-# simplifed_PALM_import:export_format.txt -- as the LMD reference geometry
-# for these tests, per the plan's design: the LMD reference file itself IS
-# the ground-truth constellation shape (Section 1.2), no separate template.
-
-
-def test_check_constellation_shape_passes_for_matching_geometry():
-    # A candidate set that is the reference geometry run through an
-    # arbitrary similarity transform (scale + rotation + translation, SAME
-    # positional order) has IDENTICAL pairwise-distance ratios to the
-    # reference -- the shape check should pass.
-    theta = math.radians(35)
-    matrix = np.array(
-        [
-            [2.5 * math.cos(theta), -2.5 * math.sin(theta), 10.0],
-            [2.5 * math.sin(theta), 2.5 * math.cos(theta), -6.0],
-            [0.0, 0.0, 1.0],
-        ]
-    )
-    candidate_xy = _apply_matrix(matrix, _CONSTELLATION_5PT)
-    candidate_points = _points_from_xy(candidate_xy, prefix="FID")
-    reference_points = _points_from_xy(_CONSTELLATION_5PT, prefix="FID")
-
-    result = check_constellation_shape(candidate_points, reference_points)
-
-    assert result.passed is True
-
-
-def test_check_constellation_shape_fails_for_reordered_candidate_set():
-    # Swapping two points' positions (simulating a mislabeled/misordered
-    # instrument file) changes the pairwise-distance ratios substantially
-    # in naive positional order -- the shape check should fail (but this
-    # is a soft warning, not a raised exception).
-    reordered_xy = _CONSTELLATION_5PT.copy()
-    reordered_xy[[0, 1]] = reordered_xy[[1, 0]]
-
-    candidate_points = _points_from_xy(reordered_xy, prefix="FID")
-    reference_points = _points_from_xy(_CONSTELLATION_5PT, prefix="FID")
-
-    result = check_constellation_shape(candidate_points, reference_points)
-
-    assert result.passed is False
-    assert isinstance(result.message, str) and len(result.message) > 0
-
-
-def test_check_constellation_shape_never_raises_on_mismatch():
-    # Explicitly confirm this is purely informational -- a badly mismatched
-    # candidate set must still return a result, not raise.
-    distorted_xy = _CONSTELLATION_5PT.copy()
-    distorted_xy[2] += [50000.0, -50000.0]  # grossly distort one point
-
-    candidate_points = _points_from_xy(distorted_xy, prefix="FID")
-    reference_points = _points_from_xy(_CONSTELLATION_5PT, prefix="FID")
-
-    result = check_constellation_shape(candidate_points, reference_points)
-
-    assert result.passed is False
-
-
-# ---------------------------------------------------------------------------
 # 1.4 Correspondence search (hard gate) + compute_r_worst_case()
+#
+# NOTE: an earlier "1.3 geometric shape check" (pairwise-distance-ratio
+# comparison, soft warning) was implemented and then REMOVED after design
+# review -- it was found to be strictly redundant with the correspondence
+# search below (find_best_correspondence already evaluates the naive
+# positional assignment, via a full affine fit, as part of its exhaustive
+# search, and makes a rigorous geometry-grounded decisiveness judgment).
+# See PROGRESS.md for the full discussion. Its tests have been removed
+# along with the implementation.
 # ---------------------------------------------------------------------------
 #
 # Uses the real m0-m4 fiducial constellation (_CONSTELLATION_5PT) for tests

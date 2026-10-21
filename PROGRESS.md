@@ -152,9 +152,15 @@ environment.yml, pyproject.toml, README.md, .gitignore
 plans/LMD_fiducial_matching_development_plan.md  <- THE SPEC, read this
 ```
 
-Last updated: 2026-10-20 (Phase 1.3, 1.4, and 1.8 complete and verified
-green; fiducial-constellation test fixtures use real m0-m4 geometry;
-next up is Phase 1.5 resolve_fiducial_correspondence())
+Last updated: 2026-10-20 (Phase 1.4 and 1.8 complete and verified green;
+1.3 check_constellation_shape() was implemented then REMOVED after design
+review -- found redundant with 1.4's correspondence search, see Notes;
+Section 3.5's bounds check redesigned to be relative to fitted fiducials
+(convex hull + expansion factor) instead of an absolute stage box, also
+documented in Notes (Phase 3, not yet implemented); fiducial-constellation
+test fixtures use real m0-m4 geometry; next up is Phase 1.5
+resolve_fiducial_correspondence(), now simplified with no shape-check
+sub-step)
 
 ## Phase 0 — Scaffolding
 - [x] 0.1 Project scaffolding (conda env `lmd-fiducial-matching` created
@@ -167,10 +173,10 @@ next up is Phase 1.5 resolve_fiducial_correspondence())
       make_point_set() — DONE, 7 tests passing
 - [x] 1.2 determine_fiducial_count() + split_fiducials_and_targets() —
       DONE, tests passing
-- [x] 1.3 check_constellation_shape() soft-warning geometric shape check —
-      DONE, tests passing. Uses pairwise-distance ratios normalized by the
-      first pair, scale/rotation/flip-invariant by construction; never
-      raises on mismatch (ShapeCheckResult(passed, message)).
+- [x] 1.3 (REMOVED, see Notes below) check_constellation_shape() was
+      implemented, then REMOVED on 2026-10-20 after design review found it
+      strictly redundant with 1.4's correspondence search. No replacement
+      needed — 1.4 covers this role more rigorously.
 - [x] 1.4 Correspondence search + compute_r_worst_case() + mirrored-view
       test — DONE, tests passing. find_best_correspondence(candidate,
       reference) -> CorrespondenceResult(best_assignment, best_residual,
@@ -289,3 +295,59 @@ next up is Phase 1.5 resolve_fiducial_correspondence())
   any new Phase 1 test needing a "the fiducial constellation" fixture
   should reuse `_CONSTELLATION_5PT` (real m0-m4 geometry) for consistency,
   not invent another synthetic layout.
+- **2026-10-20 — REMOVED `check_constellation_shape()` (1.3) after design
+  review with the user.** While starting 1.5 (resolve_fiducial_correspondence),
+  walked through WHY the shape check exists given that 1.4's correspondence
+  search already exists. Conclusion: 1.3 was found to be strictly redundant
+  safety-wise. find_best_correspondence (1.4) already evaluates the naive
+  positional assignment as one of its N! candidates via a FULL affine fit,
+  and makes a rigorous, geometry-grounded decisiveness judgment (margin vs.
+  R_worst_case) -- strictly more powerful than 1.3's crude pairwise-distance-
+  ratio comparison on positional order alone. Concretely demonstrated via a
+  synthetic anisotropic-scale scenario (candidate = real m0-m4 constellation
+  scaled 3x in X and 0.3x in Y, same positional order, no scrambling): 1.3
+  incorrectly flagged this as an 88% shape mismatch (FALSE ALARM -- pairwise-
+  distance RATIOS are not invariant under anisotropic/non-uniform scaling,
+  unlike uniform similarity transforms), while 1.4 correctly found the exact
+  correct (positional) assignment with a large, decisive margin (860 vs.
+  threshold 420), since a full affine fit DOES model anisotropic scale
+  correctly. This exposed a deeper problem: 1.3's tolerance was a hardcoded
+  flat 10% in the function signature (`tolerance: float = 0.1`), identical
+  for every instrument regardless of that instrument's own normal/expected
+  behavior -- directly analogous to the `expected_flip` problem Section
+  1.2.1 already solves for mirrored instruments, but with no equivalent
+  config mechanism ever built for shape deviation. User's verdict: since 1.4
+  already provides strictly better protection with no such blind spot,
+  remove 1.3 entirely rather than invest in fixing/calibrating a redundant
+  check. **Action taken**: removed `ShapeCheckResult`, `check_constellation_shape()`,
+  and the internal `_pairwise_distances()` helper from `core.py`; removed
+  its 3 tests from `test_core.py`; updated plan Section 1.2 (removed step 1
+  of the verification flow, renumbered remaining steps), Section 4.2 item
+  1.3 (marked REMOVED/superseded), and item 1.5's wiring description
+  (dropped the shape-check-warning sub-step and its acceptance-criteria
+  branch). Full suite re-verified green (37/37) after removal.
+- **2026-10-20 — REDESIGNED the Section 3.5 output-domain bounds check**
+  (also found during the same design-review conversation, user-initiated).
+  Original design: flag transformed targets outside a fixed, absolute
+  `lmd_working_area_bounds` config box (min/max x,y covering the whole LMD
+  stage). User's critique: an absolute whole-stage box is too permissive/
+  imprecise -- a target could be nonsensically far from the actual fitted
+  fiducial constellation yet still technically "in bounds" for the entire
+  stage, silently masking a bad fit. **New design**: flag targets outside
+  the convex hull of the FITTED LMD fiducial positions (not assumed to be a
+  rectangle -- the 5 fiducials don't form a perfect box), expanded by a new
+  dimensionless `bounds_expansion_factor` config placeholder (default 1.25
+  = 25% beyond the fiducials' own footprint) around its centroid. This
+  self-calibrates per run/per slide automatically (scales with whatever
+  constellation size is actually in use) instead of relying on a separately
+  maintained absolute coordinate box. Config schema updated: replaced
+  `lmd_working_area_bounds: {x_min,x_max,y_min,y_max}` with
+  `bounds_expansion_factor: 1.25` in both the plan document (Section 2.1)
+  and `config/qc_thresholds.example.yaml`; verified the updated YAML still
+  parses correctly. Plan Section 4.2 item 3.5 rewritten with the new
+  design and updated acceptance criteria (including a test confirming the
+  check uses the ACTUAL per-run fitted fiducial positions, not a fixed
+  box, by swapping in two different synthetic constellations). **This is
+  a Phase 3 item, not yet implemented in code** -- this entry documents
+  the design decision for whoever implements 3.5 later; no qc.py code
+  exists yet.

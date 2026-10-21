@@ -29,12 +29,12 @@ defaults:
   # instrument noise calibration, unlike residual_rms_threshold above.
   margin_fraction: 0.5
 
-  # LMD physical working-area bounds (LMD units).
-  lmd_working_area_bounds:
-    x_min: 0.0
-    x_max: 200000.0
-    y_min: 0.0
-    y_max: 200000.0
+  # Output-domain bounds check (Section 3.5): targets must fall within the
+  # convex hull of the FITTED LMD fiducial positions, expanded by this
+  # dimensionless factor around its centroid (e.g. 1.25 = 25% beyond the
+  # fiducials' own footprint). Self-calibrates per run/per slide instead
+  # of a fixed absolute coordinate box.
+  bounds_expansion_factor: 1.25
 
   # Whether this instrument/reference is expected to produce a mirrored
   # fiducial constellation relative to the LMD frame (Section 1.2.1).
