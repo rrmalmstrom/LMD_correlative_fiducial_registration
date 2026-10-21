@@ -237,6 +237,135 @@ def check_constellation_shape(
 
 
 # ---------------------------------------------------------------------------
+# 1.4 Correspondence search (hard gate) + compute_r_worst_case()
+# ---------------------------------------------------------------------------
+
+
+class CorrespondenceResult(NamedTuple):
+    """Result of the brute-force correspondence search (plan Section 1.2
+    step 2 / item 1.4).
+
+    `best_assignment` is a tuple of indices into `candidate_points` such
+    that `candidate_points[best_assignment[i]]` is the candidate point
+    believed to correspond to `reference_points[i]`, for every i. In other
+    words, `[candidate_points[j] for j in best_assignment]` is the
+    reordering of candidate_points that best aligns (by affine fit
+    residual) with reference_points in their given order.
+
+    `best_residual` / `second_best_residual` are the RMS residuals (from
+    compute_residuals) of the best and second-best scoring assignments
+    among all N! permutations. `margin` is their difference
+    (second_best_residual - best_residual) -- the decisiveness margin
+    described in Section 1.2.3, consumed by resolve_fiducial_correspondence
+    (1.5) to decide pass/hard-fail.
+    """
+
+    best_assignment: tuple[int, ...]
+    best_residual: float
+    second_best_residual: float
+    margin: float
+
+
+def find_best_correspondence(
+    candidate_points: list[Point], reference_points: list[Point]
+) -> CorrespondenceResult:
+    """Brute-force search over all N! orderings of candidate_points against
+    reference_points, fitting an affine transform for each candidate
+    assignment and recording its residual (plan Section 1.2 step 2 / item
+    1.4).
+
+    This is the hard gate in the fiducial-matching pipeline: rather than
+    trusting that an instrument file's fiducials are in the expected
+    positional order, every possible one-to-one assignment of candidates to
+    references is tried, and the one minimizing affine-fit residual is
+    returned as `best_assignment`, alongside the margin by which it beats
+    the next-best (second_best_residual) -- see compute_r_worst_case below
+    and resolve_fiducial_correspondence (1.5) for how that margin is
+    judged "decisive enough to trust."
+
+    Because fit_affine_transform fits a FULL affine transform (which can
+    represent a reflection via a negative-determinant linear part), this
+    search is correct even when candidate_points come from an instrument
+    that images the slide mirrored relative to reference_points -- no
+    special-casing needed (plan Section 1.2.1).
+
+    Uses itertools.permutations, trivial at realistic fiducial counts
+    (e.g. 120 permutations at N=5; O(N!) in general).
+
+    Raises ValueError if len(candidate_points) != len(reference_points).
+    """
+    if len(candidate_points) != len(reference_points):
+        raise ValueError(
+            "find_best_correspondence requires candidate_points and "
+            f"reference_points to have the same length; got "
+            f"{len(candidate_points)} and {len(reference_points)}."
+        )
+
+    n = len(candidate_points)
+    scored: list[tuple[float, tuple[int, ...]]] = []
+    for perm in itertools.permutations(range(n)):
+        reordered = [candidate_points[i] for i in perm]
+        transform = fit_affine_transform(reordered, reference_points)
+        _, rms = compute_residuals(transform, reordered, reference_points)
+        scored.append((rms, perm))
+
+    scored.sort(key=lambda item: item[0])
+    best_residual, best_assignment = scored[0]
+    second_best_residual, _ = scored[1]
+
+    return CorrespondenceResult(
+        best_assignment=best_assignment,
+        best_residual=best_residual,
+        second_best_residual=second_best_residual,
+        margin=second_best_residual - best_residual,
+    )
+
+
+def compute_r_worst_case(reference_points: list[Point]) -> float:
+    """Compute R_worst_case: the smallest affine-fit residual among all
+    NON-IDENTITY permutations of reference_points fit against themselves
+    (plan Section 1.2.3).
+
+    This is a PURE function of reference_points' own geometry alone -- no
+    instrument/candidate data is involved anywhere in this computation.
+    It quantifies "the hardest wrong-permutation case to distinguish from
+    correct," for this specific physical fiducial layout: a small
+    R_worst_case means the constellation is dangerously close to having a
+    geometric symmetry (some wrong permutation is nearly as good a fit as
+    the identity), which correspondence search (find_best_correspondence)
+    would then struggle to rule out decisively regardless of instrument
+    precision. This is why the chirality/asymmetry requirement on the
+    physical fiducial design (plan Section 1.1) matters.
+
+    The identity permutation trivially gives residual 0 and is excluded by
+    definition -- it is not itself a "wrong" case.
+
+    Raises ValueError if len(reference_points) < 2 (no non-trivial
+    permutation exists to compare against).
+    """
+    n = len(reference_points)
+    if n < 2:
+        raise ValueError(
+            "compute_r_worst_case requires at least 2 reference points to "
+            f"form a non-identity permutation; got {n}."
+        )
+
+    identity = tuple(range(n))
+    best_non_identity_residual: float | None = None
+    for perm in itertools.permutations(range(n)):
+        if perm == identity:
+            continue
+        reordered = [reference_points[i] for i in perm]
+        transform = fit_affine_transform(reordered, reference_points)
+        _, rms = compute_residuals(transform, reordered, reference_points)
+        if best_non_identity_residual is None or rms < best_non_identity_residual:
+            best_non_identity_residual = rms
+
+    assert best_non_identity_residual is not None  # n >= 2 guarantees >=1 perm
+    return best_non_identity_residual
+
+
+# ---------------------------------------------------------------------------
 # 1.6 Affine fit & residuals
 # ---------------------------------------------------------------------------
 

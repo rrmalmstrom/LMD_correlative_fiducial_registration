@@ -152,9 +152,9 @@ environment.yml, pyproject.toml, README.md, .gitignore
 plans/LMD_fiducial_matching_development_plan.md  <- THE SPEC, read this
 ```
 
-Last updated: 2026-10-20 (Phase 1.3 and 1.8 complete and verified green;
-fiducial-constellation test fixtures switched to real m0-m4 geometry;
-next up is Phase 1.4 correspondence search + compute_r_worst_case())
+Last updated: 2026-10-20 (Phase 1.3, 1.4, and 1.8 complete and verified
+green; fiducial-constellation test fixtures use real m0-m4 geometry;
+next up is Phase 1.5 resolve_fiducial_correspondence())
 
 ## Phase 0 — Scaffolding
 - [x] 0.1 Project scaffolding (conda env `lmd-fiducial-matching` created
@@ -171,7 +171,19 @@ next up is Phase 1.4 correspondence search + compute_r_worst_case())
       DONE, tests passing. Uses pairwise-distance ratios normalized by the
       first pair, scale/rotation/flip-invariant by construction; never
       raises on mismatch (ShapeCheckResult(passed, message)).
-- [ ] 1.4 Correspondence search + compute_r_worst_case() + mirrored-view test
+- [x] 1.4 Correspondence search + compute_r_worst_case() + mirrored-view
+      test — DONE, tests passing. find_best_correspondence(candidate,
+      reference) -> CorrespondenceResult(best_assignment, best_residual,
+      second_best_residual, margin), using itertools.permutations over all
+      N!. best_assignment is a tuple of indices into candidate_points
+      (candidate_points[best_assignment[i]] corresponds to reference[i]).
+      compute_r_worst_case(reference_points) -> float is a PURE function
+      of reference geometry alone (verified by test). Real m0-m4
+      constellation used for correctness tests (noise-free scrambled case,
+      and a mirrored+scrambled+realistic-noise case per Section 1.2.1 —
+      margin stays ~840 units, decisive); a synthetic symmetric square
+      used only for the "ambiguous design -> R_worst_case near zero" test.
+- [ ] 1.5 resolve_fiducial_correspondence() full enforcement flow
 - [ ] 1.5 resolve_fiducial_correspondence() full enforcement flow
 - [x] 1.6 TransformResult NamedTuple + fit_affine_transform() +
       compute_residuals() — DONE, tests passing (uses

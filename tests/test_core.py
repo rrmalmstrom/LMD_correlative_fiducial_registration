@@ -19,6 +19,8 @@ from lmd_fiducial_matching.core import (
     apply_transform,
     leave_one_out_cv,
     check_constellation_shape,
+    find_best_correspondence,
+    compute_r_worst_case,
 )
 
 
@@ -542,3 +544,148 @@ def test_check_constellation_shape_never_raises_on_mismatch():
     result = check_constellation_shape(candidate_points, reference_points)
 
     assert result.passed is False
+
+
+# ---------------------------------------------------------------------------
+# 1.4 Correspondence search (hard gate) + compute_r_worst_case()
+# ---------------------------------------------------------------------------
+#
+# Uses the real m0-m4 fiducial constellation (_CONSTELLATION_5PT) for tests
+# verifying the search correctly resolves a real, chiral/asymmetric
+# geometry under scrambling and mirroring. A separate SYNTHETIC symmetric
+# square is used only for the "ambiguous/bad design" test, since that test
+# deliberately needs a non-chiral layout to confirm compute_r_worst_case
+# correctly flags it -- it is not a stand-in for the real constellation.
+
+
+def _scramble_and_transform(
+    reference_xy, scramble_perm, matrix, noise_std=0.0, rng=None
+):
+    """Build a candidate point list: apply `matrix` to reference_xy, reorder
+    by scramble_perm (candidate[k] = transformed(reference[scramble_perm[k]])),
+    optionally add Gaussian noise. Returns (candidate_points, correct_perm)
+    where correct_perm is the assignment such that
+    candidate_points[correct_perm[i]] corresponds to reference point i --
+    i.e. the expected `best_assignment` from find_best_correspondence.
+    """
+    transformed_xy = _apply_matrix(matrix, reference_xy)
+    scrambled_xy = transformed_xy[scramble_perm]
+    if noise_std:
+        scrambled_xy = scrambled_xy + rng.normal(scale=noise_std, size=scrambled_xy.shape)
+    candidate_points = _points_from_xy(scrambled_xy, prefix="CAND")
+    n = len(reference_xy)
+    correct_perm = tuple(scramble_perm.index(i) for i in range(n))
+    return candidate_points, correct_perm
+
+
+def test_find_best_correspondence_resolves_scrambled_real_constellation_noise_free():
+    # Candidate is the real constellation run through a similarity
+    # transform (scale+rotation+translation, no mirror) and scrambled into
+    # a different positional order, with NO noise -- confirms exact,
+    # deterministic correctness of the search itself.
+    theta = math.radians(22)
+    matrix = np.array(
+        [
+            [1.8 * math.cos(theta), -1.8 * math.sin(theta), 100.0],
+            [1.8 * math.sin(theta), 1.8 * math.cos(theta), -50.0],
+            [0.0, 0.0, 1.0],
+        ]
+    )
+    scramble_perm = [3, 1, 4, 0, 2]
+    candidate_points, correct_perm = _scramble_and_transform(
+        _CONSTELLATION_5PT, scramble_perm, matrix
+    )
+    reference_points = _points_from_xy(_CONSTELLATION_5PT, prefix="FID")
+
+    result = find_best_correspondence(candidate_points, reference_points)
+
+    assert result.best_assignment == correct_perm
+    assert result.best_residual == pytest.approx(0.0, abs=1e-6)
+    assert result.second_best_residual > result.best_residual
+    assert result.margin == pytest.approx(
+        result.second_best_residual - result.best_residual, abs=1e-9
+    )
+
+
+def test_find_best_correspondence_resolves_mirrored_and_scrambled_real_constellation_with_noise():
+    # Mirrored-instrument-view test (plan Section 1.2.1 / item 1.4
+    # acceptance criteria): candidate is the real constellation MIRRORED
+    # (negate x), scaled, rotated, translated, scrambled into a different
+    # order, AND perturbed with small, realistic Gaussian measurement
+    # noise (std=0.5, tiny relative to this constellation's ~840-8000 unit
+    # pairwise distances). Confirms the search still finds the correct
+    # assignment with a large, decisive margin despite the reflection and
+    # realistic noise -- validating flip-handling (affine fit absorbs
+    # reflections via a negative-determinant linear part, no special
+    # casing needed).
+    rng = np.random.default_rng(123)
+    theta = math.radians(17)
+    mirrored_reference = _CONSTELLATION_5PT.copy()
+    mirrored_reference[:, 0] *= -1  # mirror about the y-axis
+    matrix = np.array(
+        [
+            [3.2 * math.cos(theta), -3.2 * math.sin(theta), 500.0],
+            [3.2 * math.sin(theta), 3.2 * math.cos(theta), -200.0],
+            [0.0, 0.0, 1.0],
+        ]
+    )
+    scramble_perm = [4, 2, 0, 3, 1]
+    candidate_points, correct_perm = _scramble_and_transform(
+        mirrored_reference, scramble_perm, matrix, noise_std=0.5, rng=rng
+    )
+    reference_points = _points_from_xy(_CONSTELLATION_5PT, prefix="FID")
+
+    result = find_best_correspondence(candidate_points, reference_points)
+
+    assert result.best_assignment == correct_perm
+    # Realistic noise floor: best residual should be small (a few units at
+    # most), while the margin to the next-best WRONG assignment should
+    # remain on the order of the constellation's own R_worst_case (hundreds
+    # of units) -- i.e. overwhelmingly decisive, per plan Section 1.2.3.
+    assert result.best_residual < 5.0
+    assert result.margin > 100.0
+
+
+def test_compute_r_worst_case_is_pure_function_of_reference_geometry_only():
+    # compute_r_worst_case must depend ONLY on reference_points -- no
+    # instrument/candidate data involved (plan Section 1.2.3). Confirm
+    # calling it twice (or with differently-named-but-same-geometry points)
+    # gives the identical result.
+    reference_points = _points_from_xy(_CONSTELLATION_5PT, prefix="FID")
+    reference_points_renamed = _points_from_xy(_CONSTELLATION_5PT, prefix="OTHER")
+
+    r1 = compute_r_worst_case(reference_points)
+    r2 = compute_r_worst_case(reference_points_renamed)
+
+    assert r1 == pytest.approx(r2, abs=1e-9)
+    # Known value for the real m0-m4 constellation (computed independently
+    # via exhaustive permutation search): ~840.85 units.
+    assert r1 == pytest.approx(840.8475902103065, rel=1e-6)
+
+
+def test_compute_r_worst_case_is_small_for_a_symmetric_ambiguous_design():
+    # A synthetic, deliberately BAD fiducial design: an exact square has
+    # 4-fold rotational + mirror symmetry, so several non-identity
+    # permutations are themselves exact symmetries of the shape --
+    # R_worst_case should be ~0, correctly flagging this as an unusable,
+    # dangerously ambiguous constellation design (plan item 1.4 acceptance
+    # criteria). This is a synthetic design-quality sanity check, not a
+    # stand-in for the real m0-m4 constellation.
+    square_points = _points_from_xy(
+        np.array([[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]]), prefix="FID"
+    )
+
+    r_worst_case = compute_r_worst_case(square_points)
+
+    assert r_worst_case == pytest.approx(0.0, abs=1e-6)
+
+
+def test_find_best_correspondence_raises_on_mismatched_lengths():
+    candidate_points = _points_from_xy(
+        np.array([[0, 0], [1, 0], [0, 1], [1, 1]]), prefix="CAND"
+    )
+    reference_points = _points_from_xy(
+        np.array([[0, 0], [1, 0], [0, 1]]), prefix="FID"
+    )
+    with pytest.raises(ValueError, match="same length"):
+        find_best_correspondence(candidate_points, reference_points)
