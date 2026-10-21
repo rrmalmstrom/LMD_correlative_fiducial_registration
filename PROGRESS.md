@@ -37,71 +37,21 @@ This file tracks implementation progress against the plan at
   from the plan) — e.g. "LMD fiducial reference file has only 3
   fiducial(s); at least 4 are required..." not a generic ValueError.
 
-**PHASE 1.8 STATUS: COMPLETE.** (Resolved 2026-10-20, see "Notes /
-decisions" entry below for the full story — the two-coordinate-frame
-redesign described below WAS carried out correctly in `core.py`; the
-only remaining issue was one test's flawed assertion, now fixed.)
+**PHASE 1: COMPLETE.** (All items 1.1-1.11 done, verified green, 60/60
+tests passing in `tests/test_core.py` as of 2026-10-20. See "Notes /
+decisions" section below for the full history of design corrections made
+along the way -- notably: 1.3's shape check was built then REMOVED as
+redundant with 1.4; Section 3.5's bounds check was redesigned; a real bug
+in `fit_affine_transform`'s error handling on degenerate input was found
+and fixed; and an unfounded "real instrument noise" claim in the plan
+document itself was found and corrected. Read these Notes before touching
+`core.py` further -- they explain WHY several things look the way they do.)
 
-Phase 1.8 (`leave_one_out_cv`) in `src/lmd_fiducial_matching/core.py` now
-has the correct two-coordinate-frame signature
-`leave_one_out_cv(src_fiducials: list[Point], dst_fiducials: list[Point]) -> LooCvResult`,
-mirroring `fit_affine_transform(src_points, dst_points)`'s pattern. This
-fixed a real earlier design bug where a single-point-list signature
-internally did `fit_affine_transform(remaining, remaining)` (fitting a
-point list to itself) — always a perfect/identity-like fit regardless of
-input, unable to ever detect anything wrong. The correct algorithm: hold
-out fiducial i's pair (both its src coord AND its dst coord), refit
-src->dst affine transform on the remaining N-1 pairs, feed fiducial i's
-SRC coordinate through that refit transform, and compare the PREDICTED
-dst coordinate to fiducial i's ACTUAL dst coordinate — the gap is the
-LOO error. Center-point identification (centroid-distance heuristic) is
-based on `dst_fiducials` (the LMD frame, where the physical
-corners+center layout is defined).
-
-All 5 tests in the "1.8 Leave-one-out cross-validation" section of
-`tests/test_core.py` pass, including a parametrized
-`test_leave_one_out_cv_detects_nonlinear_deviation_at_held_out_point[0..4]`
-(5 sub-tests, one per fiducial position being the "bad" one) — see the
-Notes section below for why this test needed redesigning and what
-property it actually verifies.
-
-**AFTER 1.8, continue in this order (per plan Section 4.2):**
-- 1.3 `check_constellation_shape()` — soft-warning geometric shape check
-  comparing pairwise-distance ratios between candidate and reference
-  fiducial sets (NamedTuple `ShapeCheckResult` with `passed: bool`,
-  `message: str`; never raises, just returns passed=False on mismatch).
-- 1.4 Correspondence search — brute-force `itertools.permutations` over
-  all N! orderings, fit affine transform for each, find best/second-best
-  residual; `CorrespondenceResult` NamedTuple
-  (best_assignment, best_residual, second_best_residual, margin). ALSO
-  implement `compute_r_worst_case(reference_points) -> float` (plan
-  Section 1.2.3) — permute reference_points against THEMSELVES over all
-  non-identity permutations, smallest resulting residual is R_worst_case
-  (pure function of reference geometry alone, no instrument data). Must
-  include a mirrored-instrument-view test (reflect src coords, confirm
-  correspondence search still finds correct assignment decisively) per
-  plan item 1.4's acceptance criteria.
-- 1.5 `resolve_fiducial_correspondence(candidates, reference,
-  margin_fraction, assume_yes, prompt_fn)` — orchestrates: shape-check
-  warning (non-blocking) -> correspondence search -> compute
-  threshold = margin_fraction * compute_r_worst_case(reference) -> hard
-  fail (raise) if margin <= threshold -> if best assignment disagrees
-  with naive positional order but passes threshold, call prompt_fn
-  (injectable, for testability — do NOT read real stdin in tests) for
-  y/n unless assume_yes=True (then auto-proceed + log warning) ->
-  otherwise proceed silently. Needs a `Warning`-like NamedTuple or
-  similar structured-warning return value per plan Section 2.4's
-  "Error handling" convention (not Python's `warnings` module).
-- 1.9 `save_transform()`/`load_transform()` — YAML persistence of
-  TransformResult + metadata (timestamp, input filenames, fiducial
-  names used). Round-trip test.
-- 1.10 Full Phase 1 synthetic test suite — N=4,5,6 generality tests,
-  noise-tolerance tests, all failure-path tests collected/confirmed.
-- 1.11 Exit check: full `pytest tests/test_core.py` green, this gates
-  starting Phase 2.
-
-**THEN Phase 2** (Section 4.3 of plan) — parsers.py, writer.py, config.py,
-cli.py. Key things to remember from the plan for Phase 2:
+**NEXT: Phase 2** (Section 4.3 of plan) — parsers.py, writer.py,
+config.py, cli.py. This is genuinely new, unstarted work (those 4 module
+files are still trivial stubs, confirmed by direct inspection). Proceed
+in order through items 2.1-2.9, same TDD pattern (write failing test
+first, then implement). Key things to remember from the plan for Phase 2:
 - PALMRobo format is tab-delimited, TWO physical lines per element (main
   data row + `.`-prefixed coordinate row `.\t{x},{y}`), name comes from
   the `Comment` column (11th column, 0-indexed 10), NO footer section.
@@ -152,15 +102,18 @@ environment.yml, pyproject.toml, README.md, .gitignore
 plans/LMD_fiducial_matching_development_plan.md  <- THE SPEC, read this
 ```
 
-Last updated: 2026-10-20 (Phase 1.4, 1.5, 1.8, and 1.9 complete and
-verified green, 46/46 tests passing; 1.3 check_constellation_shape() was
-implemented then REMOVED after design review -- found redundant with
-1.4's correspondence search, see Notes; Section 3.5's bounds check
-redesigned to be relative to fitted fiducials (convex hull + expansion
-factor) instead of an absolute stage box, also documented in Notes
-(Phase 3, not yet implemented); fiducial-constellation test fixtures use
-real m0-m4 geometry; next up is Phase 1.10 synthetic test suite
-(N=4,5,6 generality, noise tolerance, failure paths), then 1.11 exit check)
+Last updated: 2026-10-20 (PHASE 1 COMPLETE -- all items 1.1-1.11 done,
+60/60 tests passing in tests/test_core.py. 1.3 check_constellation_shape()
+was implemented then REMOVED after design review -- found redundant with
+1.4's correspondence search; Section 3.5's bounds check redesigned to be
+relative to fitted fiducials (convex hull + expansion factor) instead of
+an absolute stage box (Phase 3, not yet implemented); fiducial-
+constellation test fixtures use real m0-m4 geometry; fit_affine_transform
+fixed to raise a clear RuntimeError on degenerate/collinear input instead
+of leaking a confusing skimage-internal exception; an unfounded "real
+instrument noise = tenths of µm" claim was found and corrected in the
+plan document itself (Section 1.2.3) -- see Notes for full details on all
+of the above. NEXT: Phase 2, starting with item 2.1 (YAML config module))
 
 ## Phase 0 — Scaffolding
 - [x] 0.1 Project scaffolding (conda env `lmd-fiducial-matching` created
@@ -218,8 +171,19 @@ real m0-m4 geometry; next up is Phase 1.10 synthetic test suite
       numpy array / tuple on load. metadata dict stored as-is under its
       own top-level key, no imposed schema. Round-trip tests cover a
       normal transform and a flip_detected=True transform.
-- [ ] 1.10 Phase 1 synthetic test suite (N=4,5,6, noise, failure paths)
-- [ ] 1.11 Phase 1 exit check: full core.py pytest suite green
+- [x] 1.10 Phase 1 synthetic test suite (N=4,5,6, noise, failure paths) —
+      DONE, tests passing (60/60 full suite). Also fixed a real gap found
+      along the way: fit_affine_transform now raises a clear RuntimeError
+      on degenerate/collinear input (skimage's from_estimate returns a
+      falsy FailedEstimation object on failure rather than raising;
+      previously this leaked a confusing internal
+      FailedEstimationAccessError when .params was accessed). See Notes
+      below for the noise-tolerance design correction (an earlier attempt
+      to cite "tenths of micrometers" as real instrument noise was wrong
+      -- that figure was never a measured value; fixed in both the test
+      suite and the plan document itself, Section 1.2.3).
+- [x] 1.11 Phase 1 exit check: full core.py pytest suite green — PASSED,
+      60/60. This gates Phase 2 per the plan.
 
 ## Phase 2 — Parsers, writer, orchestration
 - [ ] 2.1 YAML config module
@@ -369,3 +333,45 @@ real m0-m4 geometry; next up is Phase 1.10 synthetic test suite
   a Phase 3 item, not yet implemented in code** -- this entry documents
   the design decision for whoever implements 3.5 later; no qc.py code
   exists yet.
+- **2026-10-20 — Phase 1.10 complete; fixed a real gap in
+  fit_affine_transform; corrected an unfounded "real instrument noise"
+  claim in the plan document.** While building 1.10's degenerate-input
+  test, discovered fit_affine_transform (already committed, Phase 1.6)
+  let a confusing low-level skimage-internal exception
+  (`FailedEstimationAccessError: FailedEstimation has no attribute
+  'params'`) leak through on perfectly collinear/degenerate input,
+  instead of a clear fail-loudly error. Root cause: skimage's
+  `AffineTransform.from_estimate` signals failure by returning a FALSY
+  `FailedEstimation` object (not raising), so accessing `.params` on it
+  raised that confusing AttributeError subclass. **Fix**: explicitly
+  check `if not tform:` right after calling `from_estimate` and raise a
+  clear `RuntimeError` describing the likely cause (degenerate/collinear
+  input). Covered by a new test
+  (`test_fit_affine_transform_raises_clear_error_on_degenerate_collinear_input`).
+  While designing the N=4,5,6 noise-recovery test, initially (WRONGLY)
+  tried to justify a specific Gaussian noise magnitude by citing plan
+  Section 1.2.3's phrase "the instrument's measurement jitter (tenths of
+  µm, at most)" as if it were a real, measured instrument noise value.
+  User caught this: that figure was NEVER a measured real-world number --
+  it was only ever an illustrative assumption inside Section 1.2.3's own
+  argument for why the correspondence-margin check doesn't need real
+  noise data, and the plan's own Section 5 item 1 already explicitly
+  lists real instrument noise/repeatability as NOT YET KNOWN. **Fix,
+  two-part**: (1) corrected plan Section 1.2.3 itself to no longer state
+  "tenths of µm" as if established fact -- now explicitly flagged as an
+  unmeasured illustrative assumption, with a pointer to Section 5 item 1;
+  (2) redesigned the 1.10 noise test to use an EXPLICITLY-LABELED
+  arbitrary/synthetic noise magnitude (not claimed to represent real
+  instrument behavior) and assert a basic, defensible least-squares
+  correctness property instead -- recovered-parameter error shrinks
+  monotonically as injected synthetic noise shrinks (1.0 -> 0.1 -> 0.01),
+  averaged over repeated trials per noise level to avoid single-draw
+  flakiness. This is a sanity check on the MATH being correct, not a
+  real-world accuracy claim. **General lesson reinforced for future
+  sessions**: never cite a plan-document phrase as empirical justification
+  for a test threshold without checking whether that phrase was itself
+  ever claimed to be a measured value -- the plan's own Section 5 is the
+  authoritative list of what is/isn't actually known yet.
+  Full suite: 60/60 passing. This completes Phase 1 (items 1.1-1.10); item
+  1.11 (full-suite exit check) is satisfied by this same green run, per
+  the plan -- Phase 2 can now begin.

@@ -21,7 +21,6 @@ import numpy as np
 import yaml
 from skimage.transform import AffineTransform
 
-
 # ---------------------------------------------------------------------------
 # 1.1 Core data types
 # ---------------------------------------------------------------------------
@@ -378,9 +377,7 @@ def resolve_fiducial_correspondence(
                     f"fiducial correspondence. Aborting. ({message})"
                 )
 
-    resolved_candidates = [
-        candidate_points[j] for j in correspondence.best_assignment
-    ]
+    resolved_candidates = [candidate_points[j] for j in correspondence.best_assignment]
 
     return ResolvedCorrespondence(
         resolved_candidates=resolved_candidates,
@@ -426,11 +423,30 @@ def fit_affine_transform(
     Requires scikit-image >= 0.26 (pinned in environment.yml), where
     `from_estimate` is the new, non-deprecated classmethod API confirmed
     via Context7 -- see plans/.../development_plan.md Section 4.2, item 1.6.
+
+    Raises RuntimeError with a clear, descriptive message if the
+    estimation fails (e.g. src_points are degenerate/collinear, making the
+    affine system singular). skimage's `from_estimate` signals this by
+    returning a falsy `FailedEstimation` object rather than raising
+    directly -- checked explicitly here via `bool(tform)` so callers get a
+    clear, fail-loudly error (plan Section 2.4) instead of a confusing
+    low-level `FailedEstimationAccessError` from accessing `.params` on a
+    failed result. A dedicated collinearity/condition-number QC check is a
+    later Phase 3 feature (item 3.4); this is just a basic numerical
+    sanity guard belonging in Phase 1 (item 1.10).
     """
     src_xy = _points_to_xy(src_points)
     dst_xy = _points_to_xy(dst_points)
 
     tform = AffineTransform.from_estimate(src_xy, dst_xy)
+
+    if not tform:
+        raise RuntimeError(
+            "Affine transform estimation failed -- the input points are "
+            "likely degenerate (e.g. collinear, or too few distinct "
+            f"positions) and cannot determine a unique affine fit. "
+            f"skimage reported: {tform}"
+        )
 
     matrix = tform.params
     scale = (float(tform.scale[0]), float(tform.scale[1]))

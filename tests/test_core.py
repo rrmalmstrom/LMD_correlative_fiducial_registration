@@ -26,7 +26,6 @@ from lmd_fiducial_matching.core import (
     load_transform,
 )
 
-
 # ---------------------------------------------------------------------------
 # 1.1 Core data types
 # ---------------------------------------------------------------------------
@@ -100,7 +99,9 @@ def test_make_point_set_with_empty_list_returns_empty_list():
 
 
 def _mk_points(n: int) -> list[Point]:
-    return [Point(name=f"FID_{i}", x=float(i), y=0.0, is_fiducial=True) for i in range(n)]
+    return [
+        Point(name=f"FID_{i}", x=float(i), y=0.0, is_fiducial=True) for i in range(n)
+    ]
 
 
 def test_determine_fiducial_count_returns_len_of_lmd_points():
@@ -265,6 +266,28 @@ def test_compute_residuals_reflects_known_deviation():
     assert len(residuals) == 4
     assert rms > 0.0
     assert max(residuals) > 0.0
+
+
+def test_fit_affine_transform_raises_clear_error_on_degenerate_collinear_input():
+    # Perfectly collinear src points (all on the x-axis) make the affine
+    # estimation singular -- skimage's AffineTransform.from_estimate
+    # returns a falsy FailedEstimation object (not an exception) in this
+    # case; left unchecked, accessing .params on it raises a confusing,
+    # low-level internal AttributeError
+    # (FailedEstimationAccessError: "FailedEstimation has no attribute
+    # 'params'"). fit_affine_transform must detect this explicitly and
+    # raise a clear, descriptive RuntimeError instead, consistent with the
+    # project's fail-loudly philosophy (plan Section 2.4) -- this is a
+    # basic numerical sanity check belonging in Phase 1 per item 1.10,
+    # even though the dedicated collinearity QC check is a later Phase 3
+    # feature (3.4).
+    src_xy = np.array([[0.0, 0.0], [1.0, 0.0], [2.0, 0.0], [3.0, 0.0]])
+    dst_xy = np.array([[0.0, 0.0], [2.0, 0.0], [4.0, 0.0], [6.0, 0.0]])
+    src_points = _points_from_xy(src_xy)
+    dst_points = _points_from_xy(dst_xy)
+
+    with pytest.raises(RuntimeError, match="[Dd]egenerate|[Ff]ail|collinear"):
+        fit_affine_transform(src_points, dst_points)
 
 
 # ---------------------------------------------------------------------------
@@ -463,9 +486,7 @@ def test_leave_one_out_cv_detects_nonlinear_deviation_at_held_out_point(bad_inde
 
     expected_error = math.hypot(5.0, -3.0)
     bad_name = f"FID{bad_index}"
-    assert result.per_point_errors[bad_name] == pytest.approx(
-        expected_error, abs=1e-6
-    )
+    assert result.per_point_errors[bad_name] == pytest.approx(expected_error, abs=1e-6)
 
 
 def test_leave_one_out_cv_works_for_n_equals_4():
@@ -519,7 +540,9 @@ def _scramble_and_transform(
     transformed_xy = _apply_matrix(matrix, reference_xy)
     scrambled_xy = transformed_xy[scramble_perm]
     if noise_std:
-        scrambled_xy = scrambled_xy + rng.normal(scale=noise_std, size=scrambled_xy.shape)
+        scrambled_xy = scrambled_xy + rng.normal(
+            scale=noise_std, size=scrambled_xy.shape
+        )
     candidate_points = _points_from_xy(scrambled_xy, prefix="CAND")
     n = len(reference_xy)
     correct_perm = tuple(scramble_perm.index(i) for i in range(n))
@@ -632,9 +655,7 @@ def test_find_best_correspondence_raises_on_mismatched_lengths():
     candidate_points = _points_from_xy(
         np.array([[0, 0], [1, 0], [0, 1], [1, 1]]), prefix="CAND"
     )
-    reference_points = _points_from_xy(
-        np.array([[0, 0], [1, 0], [0, 1]]), prefix="FID"
-    )
+    reference_points = _points_from_xy(np.array([[0, 0], [1, 0], [0, 1]]), prefix="FID")
     with pytest.raises(ValueError, match="same length"):
         find_best_correspondence(candidate_points, reference_points)
 
@@ -867,9 +888,7 @@ def test_save_and_load_transform_round_trips_exactly(tmp_path):
 
 
 def test_save_and_load_transform_round_trips_flip_detected_true(tmp_path):
-    flip_matrix = np.array(
-        [[-2.0, 0.0, 5.0], [0.0, 2.0, -5.0], [0.0, 0.0, 1.0]]
-    )
+    flip_matrix = np.array([[-2.0, 0.0, 5.0], [0.0, 2.0, -5.0], [0.0, 0.0, 1.0]])
     transform = TransformResult(
         matrix=flip_matrix,
         scale=(2.0, 2.0),
@@ -901,3 +920,179 @@ def test_save_transform_writes_a_yaml_file(tmp_path):
 
     parsed = yaml.safe_load(content)
     assert isinstance(parsed, dict)
+
+
+# ---------------------------------------------------------------------------
+# 1.10 Phase 1 synthetic test suite (shared fixture generator, N=4/5/6
+# generality, noise-sanity, and a consolidated failure-path roundup)
+# ---------------------------------------------------------------------------
+#
+# NOTE on "noise tolerance": the plan's item 1.6 acceptance criteria asks
+# for a noisy-case test recovering parameters "within a documented
+# tolerance band." An earlier draft of this suite tried to justify a
+# specific noise magnitude by citing a real-instrument-noise figure from
+# plan Section 1.2.3 ("tenths of micrometers") -- this was WRONG: that
+# figure was never a measured real-world value, just an illustrative
+# assumption in that section's own argument, and the plan's own Section 5
+# explicitly lists real instrument noise/repeatability as NOT YET KNOWN.
+# (The plan document itself has been corrected to no longer state that
+# figure as if it were an established fact -- see Section 1.2.3.)
+# Inventing a tolerance number from an unfounded "real-world" figure would
+# repeat the same mistake already made and corrected once in this project
+# for check_constellation_shape's tolerance (see Notes above / PROGRESS.md).
+#
+# So this suite does NOT claim to validate real-world accuracy at any
+# specific noise level. Instead, for the "N=4,5,6 generality" requirement,
+# it uses an explicitly-labeled ARBITRARY, SYNTHETIC noise magnitude
+# (chosen only to be clearly nonzero relative to the constellation's own
+# scale) and asserts a basic, defensible property of a working
+# least-squares estimator: recovered parameters get MONOTONICALLY CLOSER
+# to the true values as the injected noise shrinks towards zero. This is
+# a property of the MATH being correct, not a claim about what real
+# instruments actually achieve.
+
+
+def _shared_fixture_known_transform():
+    """The single known affine transform reused across all N=4/5/6
+    generality trials below -- an arbitrary but fixed scale/rotation/
+    translation, deliberately including a nontrivial rotation and
+    non-unit scale so recovery isn't trivially the identity.
+    """
+    theta = math.radians(25.0)
+    scale = 1.3
+    return np.array(
+        [
+            [scale * math.cos(theta), -scale * math.sin(theta), 15.0],
+            [scale * math.sin(theta), scale * math.cos(theta), -8.0],
+            [0.0, 0.0, 1.0],
+        ]
+    )
+
+
+def _synthetic_n_point_constellation(n: int, seed: int) -> np.ndarray:
+    """Generate n random, non-collinear 2D points (a generic synthetic
+    "constellation" for generality testing across N=4,5,6) -- NOT a
+    stand-in for the real physical m0-m4 fiducial design, just abstract
+    points for exercising fit_affine_transform/leave_one_out_cv generically
+    at varying N.
+    """
+    rng = np.random.default_rng(seed)
+    return rng.uniform(0.0, 100.0, size=(n, 2))
+
+
+@pytest.mark.parametrize("n", [4, 5, 6])
+def test_fit_affine_transform_recovers_known_transform_for_n_equals_4_5_6(n):
+    # Generality check (plan item 1.10): the affine fit must work
+    # correctly regardless of fiducial count N, not just the N=5 case
+    # exercised by most other tests in this file.
+    matrix = _shared_fixture_known_transform()
+    src_xy = _synthetic_n_point_constellation(n, seed=2000 + n)
+    dst_xy = _apply_matrix(matrix, src_xy)
+    src_points = _points_from_xy(src_xy, prefix="FID")
+    dst_points = _points_from_xy(dst_xy, prefix="FID")
+
+    transform = fit_affine_transform(src_points, dst_points)
+
+    np.testing.assert_allclose(transform.matrix, matrix, atol=1e-8)
+
+
+@pytest.mark.parametrize("n", [4, 5, 6])
+def test_leave_one_out_cv_runs_correctly_for_n_equals_4_5_6(n):
+    # Generality check: LOO-CV must work for any N >= 4, not just N=5.
+    matrix = _shared_fixture_known_transform()
+    src_xy = _synthetic_n_point_constellation(n, seed=3000 + n)
+    dst_xy = _apply_matrix(matrix, src_xy)
+    src_points = _points_from_xy(src_xy, prefix="FID")
+    dst_points = _points_from_xy(dst_xy, prefix="FID")
+
+    result = leave_one_out_cv(src_points, dst_points)
+
+    assert len(result.per_point_errors) == n
+    for err in result.per_point_errors.values():
+        assert err == pytest.approx(0.0, abs=1e-6)  # noise-free, affine-consistent
+
+
+@pytest.mark.parametrize("n", [4, 5, 6])
+def test_fit_affine_transform_parameter_recovery_improves_as_synthetic_noise_shrinks(
+    n,
+):
+    # Sanity check that the least-squares estimator behaves correctly
+    # (NOT a real-world accuracy claim -- see module note above): recovered
+    # scale/rotation error should get smaller as an arbitrary SYNTHETIC
+    # noise magnitude shrinks towards zero, averaged over repeated trials
+    # per noise level to avoid single-draw flakiness.
+    matrix = _shared_fixture_known_transform()
+    true_scale = 1.3
+    true_rotation = math.radians(25.0)
+    src_xy = _synthetic_n_point_constellation(n, seed=4000 + n)
+    dst_xy_clean = _apply_matrix(matrix, src_xy)
+
+    noise_levels = [1.0, 0.1, 0.01]  # arbitrary synthetic units, decreasing
+    n_trials = 10
+    mean_scale_errors = []
+
+    for noise_std in noise_levels:
+        trial_errors = []
+        for trial in range(n_trials):
+            rng = np.random.default_rng(5000 + n * 100 + trial)
+            noisy_dst_xy = dst_xy_clean + rng.normal(
+                scale=noise_std, size=dst_xy_clean.shape
+            )
+            src_points = _points_from_xy(src_xy, prefix="FID")
+            dst_points = _points_from_xy(noisy_dst_xy, prefix="FID")
+            transform = fit_affine_transform(src_points, dst_points)
+            trial_errors.append(abs(transform.scale[0] - true_scale))
+        mean_scale_errors.append(float(np.mean(trial_errors)))
+
+    # As synthetic noise shrinks (1.0 -> 0.1 -> 0.01), mean recovered-scale
+    # error should shrink too -- a basic correctness property of a working
+    # least-squares fit, independent of any real-world noise assumption.
+    assert mean_scale_errors[0] > mean_scale_errors[1] > mean_scale_errors[2]
+    # And at the smallest synthetic noise level, error should be small
+    # relative to the noise level itself (not blown up/unstable).
+    assert mean_scale_errors[2] < noise_levels[2] * 10
+
+
+# --- Consolidated failure-path roundup (plan item 1.10) ---
+#
+# Each of these failure modes already has a dedicated unit test earlier in
+# this file (non-unique names: 1.1; fewer-than-4 fiducials: 1.2; collinear
+# fiducials: 1.6; ambiguous correspondence: 1.5). This section exists only
+# to confirm, in one place, that ALL of them are present and exercised,
+# per the plan's explicit item 1.10 checklist -- not to duplicate their
+# logic.
+
+
+def test_1_10_failure_path_checklist_fewer_than_4_shared_fiducials():
+    with pytest.raises(ValueError, match="at least 4"):
+        determine_fiducial_count(_mk_points(3))
+
+
+def test_1_10_failure_path_checklist_non_unique_names():
+    points = [
+        Point(name="A", x=0.0, y=0.0, is_fiducial=True),
+        Point(name="A", x=1.0, y=0.0, is_fiducial=True),
+    ]
+    with pytest.raises(ValueError, match="duplicate"):
+        make_point_set(points)
+
+
+def test_1_10_failure_path_checklist_collinear_fiducials():
+    src_xy = np.array([[0.0, 0.0], [1.0, 0.0], [2.0, 0.0], [3.0, 0.0]])
+    dst_xy = np.array([[0.0, 0.0], [2.0, 0.0], [4.0, 0.0], [6.0, 0.0]])
+    with pytest.raises(RuntimeError):
+        fit_affine_transform(_points_from_xy(src_xy), _points_from_xy(dst_xy))
+
+
+def test_1_10_failure_path_checklist_ambiguous_correspondence():
+    square_ref_xy = np.array([[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]])
+    reference_points = _points_from_xy(square_ref_xy, prefix="FID")
+    candidate_points = _points_from_xy(square_ref_xy, prefix="CAND")
+    with pytest.raises(RuntimeError):
+        resolve_fiducial_correspondence(
+            candidate_points,
+            reference_points,
+            margin_fraction=0.5,
+            assume_yes=False,
+            prompt_fn=lambda message: True,
+        )
