@@ -14,9 +14,11 @@ inputs. See the plan's Section 2.4 for the rationale.
 from __future__ import annotations
 
 import itertools
-from typing import NamedTuple
+from pathlib import Path
+from typing import Any, NamedTuple
 
 import numpy as np
+import yaml
 from skimage.transform import AffineTransform
 
 
@@ -591,3 +593,54 @@ def leave_one_out_cv(
         center_point_name=center_point_name,
         center_point_error=center_point_error,
     )
+
+
+# ---------------------------------------------------------------------------
+# 1.9 Transform persistence
+# ---------------------------------------------------------------------------
+
+
+def save_transform(
+    transform: TransformResult, metadata: dict[str, Any], path: str | Path
+) -> None:
+    """Serialize `transform` and `metadata` to a YAML file at `path`.
+
+    The matrix is stored as a plain nested list (YAML/JSON-safe; numpy
+    arrays are not directly YAML-serializable), alongside scale, rotation,
+    shear, and flip_detected. `metadata` is stored as-is under its own key
+    (e.g. timestamp, input filenames, fiducial names used -- whatever the
+    caller provides; this function doesn't impose a schema on it).
+    """
+    data = {
+        "transform": {
+            "matrix": transform.matrix.tolist(),
+            "scale": list(transform.scale),
+            "rotation": transform.rotation,
+            "shear": transform.shear,
+            "flip_detected": transform.flip_detected,
+        },
+        "metadata": metadata,
+    }
+    with open(path, "w") as f:
+        yaml.safe_dump(data, f, default_flow_style=False, sort_keys=False)
+
+
+def load_transform(path: str | Path) -> tuple[TransformResult, dict[str, Any]]:
+    """Load a (TransformResult, metadata) pair previously written by
+    save_transform, round-tripping exactly (matrix recovered as a numpy
+    array, scale as a tuple).
+    """
+    with open(path) as f:
+        data = yaml.safe_load(f)
+
+    t = data["transform"]
+    transform = TransformResult(
+        matrix=np.array(t["matrix"], dtype=float),
+        scale=tuple(t["scale"]),
+        rotation=t["rotation"],
+        shear=t["shear"],
+        flip_detected=t["flip_detected"],
+    )
+    metadata = data["metadata"]
+
+    return transform, metadata

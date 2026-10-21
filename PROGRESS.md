@@ -152,14 +152,15 @@ environment.yml, pyproject.toml, README.md, .gitignore
 plans/LMD_fiducial_matching_development_plan.md  <- THE SPEC, read this
 ```
 
-Last updated: 2026-10-20 (Phase 1.4, 1.5, and 1.8 complete and verified
-green, 43/43 tests passing; 1.3 check_constellation_shape() was
+Last updated: 2026-10-20 (Phase 1.4, 1.5, 1.8, and 1.9 complete and
+verified green, 46/46 tests passing; 1.3 check_constellation_shape() was
 implemented then REMOVED after design review -- found redundant with
 1.4's correspondence search, see Notes; Section 3.5's bounds check
 redesigned to be relative to fitted fiducials (convex hull + expansion
 factor) instead of an absolute stage box, also documented in Notes
 (Phase 3, not yet implemented); fiducial-constellation test fixtures use
-real m0-m4 geometry; next up is Phase 1.9 save_transform()/load_transform())
+real m0-m4 geometry; next up is Phase 1.10 synthetic test suite
+(N=4,5,6 generality, noise tolerance, failure paths), then 1.11 exit check)
 
 ## Phase 0 — Scaffolding
 - [x] 0.1 Project scaffolding (conda env `lmd-fiducial-matching` created
@@ -211,7 +212,12 @@ real m0-m4 geometry; next up is Phase 1.9 save_transform()/load_transform())
 - [x] 1.8 leave_one_out_cv() — DONE, tests passing (two-coordinate-frame
       signature: leave_one_out_cv(src_fiducials, dst_fiducials); see
       Notes section below for the test-design story).
-- [ ] 1.9 save_transform()/load_transform() YAML persistence
+- [x] 1.9 save_transform()/load_transform() YAML persistence — DONE,
+      tests passing. Matrix serialized via .tolist() (numpy arrays aren't
+      directly YAML-safe), scale as a list; round-tripped back to a
+      numpy array / tuple on load. metadata dict stored as-is under its
+      own top-level key, no imposed schema. Round-trip tests cover a
+      normal transform and a flip_detected=True transform.
 - [ ] 1.10 Phase 1 synthetic test suite (N=4,5,6, noise, failure paths)
 - [ ] 1.11 Phase 1 exit check: full core.py pytest suite green
 

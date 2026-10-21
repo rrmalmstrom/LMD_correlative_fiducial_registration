@@ -21,6 +21,9 @@ from lmd_fiducial_matching.core import (
     find_best_correspondence,
     compute_r_worst_case,
     resolve_fiducial_correspondence,
+    TransformResult,
+    save_transform,
+    load_transform,
 )
 
 
@@ -817,3 +820,84 @@ def test_resolve_fiducial_correspondence_raises_if_prompt_needed_but_not_provide
             assume_yes=False,
             prompt_fn=None,
         )
+
+
+# ---------------------------------------------------------------------------
+# 1.9 Transform persistence
+# ---------------------------------------------------------------------------
+
+
+def _mk_sample_transform() -> TransformResult:
+    theta = math.radians(17)
+    matrix = np.array(
+        [
+            [1.8 * math.cos(theta), -1.8 * math.sin(theta), 123.456],
+            [1.8 * math.sin(theta), 1.8 * math.cos(theta), -78.9],
+            [0.0, 0.0, 1.0],
+        ]
+    )
+    return TransformResult(
+        matrix=matrix,
+        scale=(1.8, 1.8),
+        rotation=theta,
+        shear=0.0,
+        flip_detected=False,
+    )
+
+
+def test_save_and_load_transform_round_trips_exactly(tmp_path):
+    transform = _mk_sample_transform()
+    metadata = {
+        "timestamp": "2026-10-20T12:00:00",
+        "lmd_fiducials_path": "lmd_fiducials.txt",
+        "instrument_path": "instrument.csv",
+        "fiducial_names": ["m0", "m1", "m2", "m3", "m4"],
+    }
+    path = tmp_path / "transform.yaml"
+
+    save_transform(transform, metadata, path)
+    loaded_transform, loaded_metadata = load_transform(path)
+
+    assert loaded_transform.scale == transform.scale
+    assert loaded_transform.rotation == pytest.approx(transform.rotation, abs=1e-12)
+    assert loaded_transform.shear == pytest.approx(transform.shear, abs=1e-12)
+    assert loaded_transform.flip_detected == transform.flip_detected
+    np.testing.assert_allclose(loaded_transform.matrix, transform.matrix, atol=1e-12)
+    assert loaded_metadata == metadata
+
+
+def test_save_and_load_transform_round_trips_flip_detected_true(tmp_path):
+    flip_matrix = np.array(
+        [[-2.0, 0.0, 5.0], [0.0, 2.0, -5.0], [0.0, 0.0, 1.0]]
+    )
+    transform = TransformResult(
+        matrix=flip_matrix,
+        scale=(2.0, 2.0),
+        rotation=0.0,
+        shear=0.0,
+        flip_detected=True,
+    )
+    path = tmp_path / "flip_transform.yaml"
+
+    save_transform(transform, {"note": "mirrored instrument"}, path)
+    loaded_transform, loaded_metadata = load_transform(path)
+
+    assert loaded_transform.flip_detected is True
+    np.testing.assert_allclose(loaded_transform.matrix, flip_matrix, atol=1e-12)
+    assert loaded_metadata == {"note": "mirrored instrument"}
+
+
+def test_save_transform_writes_a_yaml_file(tmp_path):
+    transform = _mk_sample_transform()
+    path = tmp_path / "out.yaml"
+
+    save_transform(transform, {"k": "v"}, path)
+
+    assert path.exists()
+    content = path.read_text()
+    assert len(content) > 0
+    # Sanity check it's actually YAML, not some other serialization.
+    import yaml
+
+    parsed = yaml.safe_load(content)
+    assert isinstance(parsed, dict)
