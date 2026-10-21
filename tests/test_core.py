@@ -18,6 +18,7 @@ from lmd_fiducial_matching.core import (
     compute_residuals,
     apply_transform,
     leave_one_out_cv,
+    check_constellation_shape,
 )
 
 
@@ -336,13 +337,25 @@ def test_apply_transform_empty_list_returns_empty_list():
 # ---------------------------------------------------------------------------
 
 
+# Real fiducial constellation geometry, taken directly from the 5 named
+# fiducial points in simplifed_PALM_import:export_format.txt (the
+# authoritative PALMRobo sample, Section 1.5 of the plan): m0_40X_cross_center
+# through m4_40X_cross_center (the ROI_* rows in that file are targets, not
+# fiducials). Coordinates are copied verbatim (units are µm in the real
+# file, but no units tracking happens anywhere in this codebase -- only the
+# RELATIVE distances/shape matter, and those are preserved exactly by using
+# the real values unmodified). Index 0 here corresponds to m0, 1->m1, etc.
+# By centroid-distance, m0 (index 0) is the point closest to the
+# constellation's centroid in this real geometry -- so it is the point the
+# leave_one_out_cv heuristic (1.8) identifies as the "center" fiducial, not
+# index 4 as an arbitrary synthetic layout might suggest.
 _CONSTELLATION_5PT = np.array(
     [
-        [0.0, 0.0],
-        [100.0, 0.0],
-        [0.0, 80.0],
-        [100.0, 80.0],
-        [45.0, 42.0],  # slightly off true-center, deliberately asymmetric
+        [132289.3, 45294.7],  # m0_40X_cross_center -- closest to centroid
+        [137171.9, 43767.2],  # m1_40x_cross_center
+        [136843.3, 50678.8],  # m2_40X_cross_center
+        [129236.6, 51614.1],  # m3_40X_cross_center
+        [130190.1, 42700.1],  # m4_40X_cross_center
     ]
 )
 
@@ -369,9 +382,9 @@ def test_leave_one_out_cv_identifies_center_point_by_centroid_distance():
     src, dst = _mk_affine_consistent_src_dst(_CONSTELLATION_5PT, matrix)
     result = leave_one_out_cv(src, dst)
 
-    # The centroid of the dst constellation is close to point index 4 (the
-    # deliberately-near-center point); confirm it's identified as such.
-    assert result.center_point_name == "FID4"
+    # In the real m0-m4 constellation geometry, m0 (index 0) is the point
+    # closest to the centroid; confirm it's identified as such.
+    assert result.center_point_name == "FID0"
 
 
 def test_leave_one_out_cv_near_zero_error_for_noise_free_affine_consistent_data():
@@ -465,3 +478,67 @@ def test_leave_one_out_cv_raises_on_mismatched_lengths():
     dst = _points_from_xy(np.array([[0, 0], [1, 0], [0, 1]]), prefix="FID")
     with pytest.raises(ValueError, match="same length"):
         leave_one_out_cv(src, dst)
+
+
+# ---------------------------------------------------------------------------
+# 1.3 Geometric shape check (soft warning)
+# ---------------------------------------------------------------------------
+#
+# Uses the real fiducial constellation geometry (_CONSTELLATION_5PT, Section
+# 1.8 above) -- the actual m0-m4 points from
+# simplifed_PALM_import:export_format.txt -- as the LMD reference geometry
+# for these tests, per the plan's design: the LMD reference file itself IS
+# the ground-truth constellation shape (Section 1.2), no separate template.
+
+
+def test_check_constellation_shape_passes_for_matching_geometry():
+    # A candidate set that is the reference geometry run through an
+    # arbitrary similarity transform (scale + rotation + translation, SAME
+    # positional order) has IDENTICAL pairwise-distance ratios to the
+    # reference -- the shape check should pass.
+    theta = math.radians(35)
+    matrix = np.array(
+        [
+            [2.5 * math.cos(theta), -2.5 * math.sin(theta), 10.0],
+            [2.5 * math.sin(theta), 2.5 * math.cos(theta), -6.0],
+            [0.0, 0.0, 1.0],
+        ]
+    )
+    candidate_xy = _apply_matrix(matrix, _CONSTELLATION_5PT)
+    candidate_points = _points_from_xy(candidate_xy, prefix="FID")
+    reference_points = _points_from_xy(_CONSTELLATION_5PT, prefix="FID")
+
+    result = check_constellation_shape(candidate_points, reference_points)
+
+    assert result.passed is True
+
+
+def test_check_constellation_shape_fails_for_reordered_candidate_set():
+    # Swapping two points' positions (simulating a mislabeled/misordered
+    # instrument file) changes the pairwise-distance ratios substantially
+    # in naive positional order -- the shape check should fail (but this
+    # is a soft warning, not a raised exception).
+    reordered_xy = _CONSTELLATION_5PT.copy()
+    reordered_xy[[0, 1]] = reordered_xy[[1, 0]]
+
+    candidate_points = _points_from_xy(reordered_xy, prefix="FID")
+    reference_points = _points_from_xy(_CONSTELLATION_5PT, prefix="FID")
+
+    result = check_constellation_shape(candidate_points, reference_points)
+
+    assert result.passed is False
+    assert isinstance(result.message, str) and len(result.message) > 0
+
+
+def test_check_constellation_shape_never_raises_on_mismatch():
+    # Explicitly confirm this is purely informational -- a badly mismatched
+    # candidate set must still return a result, not raise.
+    distorted_xy = _CONSTELLATION_5PT.copy()
+    distorted_xy[2] += [50000.0, -50000.0]  # grossly distort one point
+
+    candidate_points = _points_from_xy(distorted_xy, prefix="FID")
+    reference_points = _points_from_xy(_CONSTELLATION_5PT, prefix="FID")
+
+    result = check_constellation_shape(candidate_points, reference_points)
+
+    assert result.passed is False

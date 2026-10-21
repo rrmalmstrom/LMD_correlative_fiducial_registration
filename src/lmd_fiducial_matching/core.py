@@ -13,6 +13,7 @@ inputs. See the plan's Section 2.4 for the rationale.
 
 from __future__ import annotations
 
+import itertools
 from typing import NamedTuple
 
 import numpy as np
@@ -115,6 +116,124 @@ def split_fiducials_and_targets(
             "candidates."
         )
     return points[:n], points[n:]
+
+
+# ---------------------------------------------------------------------------
+# 1.3 Geometric shape check (soft warning)
+# ---------------------------------------------------------------------------
+
+
+class ShapeCheckResult(NamedTuple):
+    """Result of the soft-warning geometric shape check (Section 1.2 step 1
+    / plan item 1.3): never a hard failure on its own, just an informational
+    signal for the caller (e.g. resolve_fiducial_correspondence, 1.5) to
+    decide what to do with.
+    """
+
+    passed: bool
+    message: str
+
+
+def _pairwise_distances(points: list[Point]) -> np.ndarray:
+    """Return the flattened upper-triangle pairwise Euclidean distances
+    between all points, in a fixed (i, j) with i < j order.
+    """
+    xy = _points_to_xy(points)
+    n = len(xy)
+    distances = []
+    for i in range(n):
+        for j in range(i + 1, n):
+            distances.append(float(np.hypot(*(xy[i] - xy[j]))))
+    return np.array(distances)
+
+
+def check_constellation_shape(
+    candidate_points: list[Point],
+    reference_points: list[Point],
+    tolerance: float = 0.1,
+) -> ShapeCheckResult:
+    """Soft-warning geometric shape check (plan Section 1.2 step 1 / item
+    1.3): compare candidate_points' relative geometry (pairwise-distance
+    ratios, in naive positional order) against reference_points' geometry.
+
+    This is flip- and similarity-invariant by construction: pairwise
+    distances (and therefore their ratios) are unchanged by rotation,
+    translation, uniform scaling, or reflection -- so a candidate set that
+    is the SAME constellation (same positional order) under any similarity
+    transform, including a legitimate mirrored instrument view (Section
+    1.2.1), passes this check regardless of scale/rotation/flip. A
+    candidate set with POINTS IN THE WRONG ORDER relative to the reference
+    (e.g. two fiducials mislabeled or measured out of sequence) generally
+    produces different pairwise-distance ratios and fails.
+
+    This NEVER raises -- it is purely informational (plan Section 1.2:
+    "Mismatch -> emit a warning, do not block"). The caller
+    (resolve_fiducial_correspondence, 1.5) decides whether/how to surface
+    `passed=False` as a warning.
+
+    `tolerance` is a fractional tolerance (default 0.1 = 10%) on the
+    relative deviation of each distance ratio from the reference's
+    corresponding ratio. All pairwise distances are normalized by the
+    FIRST pairwise distance (index 0 in the flattened pair list) before
+    comparison, making the check scale-invariant.
+
+    Requires len(candidate_points) == len(reference_points) >= 2 (need at
+    least one pairwise distance to form a ratio); raises ValueError (a
+    genuine usage error, distinct from a shape mismatch) if this
+    precondition isn't met.
+    """
+    if len(candidate_points) != len(reference_points):
+        raise ValueError(
+            "check_constellation_shape requires candidate_points and "
+            f"reference_points to have the same length; got "
+            f"{len(candidate_points)} and {len(reference_points)}."
+        )
+    if len(candidate_points) < 2:
+        raise ValueError(
+            "check_constellation_shape requires at least 2 points to form "
+            f"a pairwise distance; got {len(candidate_points)}."
+        )
+
+    candidate_distances = _pairwise_distances(candidate_points)
+    reference_distances = _pairwise_distances(reference_points)
+
+    # Normalize by the first pairwise distance to make the comparison
+    # scale-invariant (ratios, not raw distances).
+    if reference_distances[0] == 0.0 or candidate_distances[0] == 0.0:
+        raise ValueError(
+            "check_constellation_shape cannot normalize distance ratios: "
+            "the first pairwise distance is zero (two coincident points)."
+        )
+
+    candidate_ratios = candidate_distances / candidate_distances[0]
+    reference_ratios = reference_distances / reference_distances[0]
+
+    relative_deviation = np.abs(candidate_ratios - reference_ratios) / np.abs(
+        reference_ratios
+    )
+    max_deviation = float(np.max(relative_deviation))
+
+    if max_deviation > tolerance:
+        return ShapeCheckResult(
+            passed=False,
+            message=(
+                "Candidate fiducial constellation's geometry (pairwise-"
+                "distance ratios, naive positional order) does not match "
+                f"the reference geometry within tolerance {tolerance:.1%}: "
+                f"largest relative deviation is {max_deviation:.1%}. This "
+                "may indicate fiducials are mislabeled/out of order, or a "
+                "genuinely different/damaged constellation."
+            ),
+        )
+
+    return ShapeCheckResult(
+        passed=True,
+        message=(
+            "Candidate fiducial constellation's geometry matches the "
+            f"reference within tolerance {tolerance:.1%} (largest relative "
+            f"deviation: {max_deviation:.1%})."
+        ),
+    )
 
 
 # ---------------------------------------------------------------------------

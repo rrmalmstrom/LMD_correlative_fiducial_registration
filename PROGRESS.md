@@ -152,8 +152,9 @@ environment.yml, pyproject.toml, README.md, .gitignore
 plans/LMD_fiducial_matching_development_plan.md  <- THE SPEC, read this
 ```
 
-Last updated: 2026-10-20 (Phase 1.8 complete and verified green; next up
-is Phase 1.3 check_constellation_shape())
+Last updated: 2026-10-20 (Phase 1.3 and 1.8 complete and verified green;
+fiducial-constellation test fixtures switched to real m0-m4 geometry;
+next up is Phase 1.4 correspondence search + compute_r_worst_case())
 
 ## Phase 0 — Scaffolding
 - [x] 0.1 Project scaffolding (conda env `lmd-fiducial-matching` created
@@ -166,7 +167,10 @@ is Phase 1.3 check_constellation_shape())
       make_point_set() — DONE, 7 tests passing
 - [x] 1.2 determine_fiducial_count() + split_fiducials_and_targets() —
       DONE, tests passing
-- [ ] 1.3 check_constellation_shape() soft-warning geometric shape check
+- [x] 1.3 check_constellation_shape() soft-warning geometric shape check —
+      DONE, tests passing. Uses pairwise-distance ratios normalized by the
+      first pair, scale/rotation/flip-invariant by construction; never
+      raises on mismatch (ShapeCheckResult(passed, message)).
 - [ ] 1.4 Correspondence search + compute_r_worst_case() + mirrored-view test
 - [ ] 1.5 resolve_fiducial_correspondence() full enforcement flow
 - [x] 1.6 TransformResult NamedTuple + fit_affine_transform() +
@@ -249,3 +253,27 @@ is Phase 1.3 check_constellation_shape())
   one property that holds unconditionally: `per_point_errors[bad_name]
   == pytest.approx(sqrt(34), abs=1e-6)`. All 5 parametrized cases pass.
   Full suite: 32/32 tests passing.
+- **2026-10-20 — switched fiducial-constellation test fixtures to the REAL
+  m0-m4 geometry.** Per user direction, `_CONSTELLATION_5PT` in
+  `tests/test_core.py` (used by the 1.8 LOO-CV tests, and now also by 1.3's
+  shape-check tests) now uses the ACTUAL 5 fiducial coordinates from
+  `simplifed_PALM_import:export_format.txt` (`m0_40X_cross_center` through
+  `m4_40X_cross_center`; the `ROI_*` rows in that file are targets, not
+  fiducials) instead of a synthetic placeholder layout. Units are copied
+  verbatim (µm in the real file) -- no units tracking happens anywhere in
+  this codebase, only relative geometry matters, and using the real
+  coordinates unmodified exactly preserves that real relative geometry.
+  By centroid distance, **m0 (index 0)** is the point closest to the
+  constellation centroid in this real geometry (not index 4, as the old
+  synthetic layout had it) -- so LOO-CV's center-point-identification
+  tests now expect `"FID0"`, not `"FID4"`. Per explicit user scope
+  decision: ONLY fiducial-constellation-representing fixtures were
+  switched (1.8 LOO-CV, 1.3 shape-check, and going forward 1.4
+  correspondence-search). The unrelated generic-math fixtures in 1.6/1.7
+  (e.g. unit-square `[[0,0],[1,0],[0,1],[1,1]]` used to test generic
+  affine-fit/apply-transform arithmetic) were deliberately LEFT AS-IS,
+  since they test generic math unrelated to the physical fiducial design
+  and are easier to hand-verify with round numbers. **Going forward**:
+  any new Phase 1 test needing a "the fiducial constellation" fixture
+  should reuse `_CONSTELLATION_5PT` (real m0-m4 geometry) for consistency,
+  not invent another synthetic layout.
