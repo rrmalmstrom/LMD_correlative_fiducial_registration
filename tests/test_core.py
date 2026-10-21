@@ -20,6 +20,7 @@ from lmd_fiducial_matching.core import (
     leave_one_out_cv,
     find_best_correspondence,
     compute_r_worst_case,
+    resolve_fiducial_correspondence,
 )
 
 
@@ -633,3 +634,186 @@ def test_find_best_correspondence_raises_on_mismatched_lengths():
     )
     with pytest.raises(ValueError, match="same length"):
         find_best_correspondence(candidate_points, reference_points)
+
+
+# ---------------------------------------------------------------------------
+# 1.5 Correspondence enforcement flow
+# ---------------------------------------------------------------------------
+#
+# resolve_fiducial_correspondence wires together: find_best_correspondence
+# (1.4) -> margin-vs-R_worst_case decisiveness gate (hard fail if ambiguous)
+# -> if best assignment disagrees with naive positional order (0,1,...,n-1)
+# but passes the margin gate, require confirmation (prompt_fn, or
+# assume_yes+warn) -> otherwise proceed silently. All real m0-m4
+# constellation geometry, per the project's established fixture convention.
+
+_MARGIN_FRACTION = 0.5  # arbitrary test value, matches the config example's
+# documented placeholder default; this is a dimensionless geometry
+# fraction per plan Section 1.2.3, not an instrument-calibrated value.
+
+
+def _similarity_matrix(scale, theta_deg, tx, ty):
+    theta = math.radians(theta_deg)
+    return np.array(
+        [
+            [scale * math.cos(theta), -scale * math.sin(theta), tx],
+            [scale * math.sin(theta), scale * math.cos(theta), ty],
+            [0.0, 0.0, 1.0],
+        ]
+    )
+
+
+def test_resolve_fiducial_correspondence_fully_agreeing_silent_pass():
+    # Candidate is the real constellation under a plain similarity
+    # transform, SAME positional order, small realistic noise -- best
+    # assignment should agree with naive order and resolve silently (no
+    # warnings, no prompt needed).
+    rng = np.random.default_rng(7)
+    matrix = _similarity_matrix(2.0, 12.0, 50.0, -20.0)
+    candidate_xy = _apply_matrix(matrix, _CONSTELLATION_5PT)
+    candidate_xy = candidate_xy + rng.normal(scale=0.2, size=candidate_xy.shape)
+    candidate_points = _points_from_xy(candidate_xy, prefix="CAND")
+    reference_points = _points_from_xy(_CONSTELLATION_5PT, prefix="FID")
+
+    def _prompt_should_not_be_called(message):
+        raise AssertionError("prompt_fn should not be called in the silent-pass case")
+
+    result = resolve_fiducial_correspondence(
+        candidate_points,
+        reference_points,
+        margin_fraction=_MARGIN_FRACTION,
+        assume_yes=False,
+        prompt_fn=_prompt_should_not_be_called,
+    )
+
+    assert [p.name for p in result.resolved_candidates] == [
+        p.name for p in candidate_points
+    ]
+    assert result.correspondence.best_assignment == (0, 1, 2, 3, 4)
+    assert result.warnings == []
+
+
+def test_resolve_fiducial_correspondence_hard_fails_on_ambiguous_margin():
+    # A deliberately symmetric (square) reference geometry has R_worst_case
+    # ~0, so ANY margin_fraction * R_worst_case threshold is ~0 too --
+    # meaning even a small, noise-driven margin gap can fail to clear it,
+    # but to make this deterministic we use a reference where a wrong
+    # permutation is an EXACT symmetry, so margin is exactly 0 for a
+    # noise-free candidate in the correct order.
+    square_ref_xy = np.array([[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]])
+    reference_points = _points_from_xy(square_ref_xy, prefix="FID")
+    # Candidate: exact square geometry, correct order, noise-free --
+    # multiple permutations (the square's own symmetries) tie for best.
+    candidate_points = _points_from_xy(square_ref_xy, prefix="CAND")
+
+    with pytest.raises(RuntimeError, match="[Aa]mbiguous|margin|decisive"):
+        resolve_fiducial_correspondence(
+            candidate_points,
+            reference_points,
+            margin_fraction=_MARGIN_FRACTION,
+            assume_yes=False,
+            prompt_fn=lambda message: True,
+        )
+
+
+def test_resolve_fiducial_correspondence_prompt_called_and_confirmed():
+    # Candidate: real constellation, correct order SWAPPED at positions
+    # 0,1 (so best_assignment disagrees with naive positional order) but
+    # still a decisive margin. Operator confirms "yes" -> proceeds using
+    # the inferred (non-positional) correspondence.
+    matrix = _similarity_matrix(1.5, 10.0, 20.0, 30.0)
+    transformed_xy = _apply_matrix(matrix, _CONSTELLATION_5PT)
+    scrambled_xy = transformed_xy.copy()
+    scrambled_xy[[0, 1]] = scrambled_xy[[1, 0]]
+    candidate_points = _points_from_xy(scrambled_xy, prefix="CAND")
+    reference_points = _points_from_xy(_CONSTELLATION_5PT, prefix="FID")
+
+    prompt_calls = []
+
+    def _prompt_confirm_yes(message):
+        prompt_calls.append(message)
+        return True
+
+    result = resolve_fiducial_correspondence(
+        candidate_points,
+        reference_points,
+        margin_fraction=_MARGIN_FRACTION,
+        assume_yes=False,
+        prompt_fn=_prompt_confirm_yes,
+    )
+
+    assert len(prompt_calls) == 1
+    assert result.correspondence.best_assignment != (0, 1, 2, 3, 4)
+    # resolved_candidates[i] should correspond to reference_points[i] --
+    # i.e. candidate_points reordered by best_assignment.
+    expected_order = [
+        candidate_points[j] for j in result.correspondence.best_assignment
+    ]
+    assert result.resolved_candidates == expected_order
+
+
+def test_resolve_fiducial_correspondence_prompt_called_and_declined_raises():
+    matrix = _similarity_matrix(1.5, 10.0, 20.0, 30.0)
+    transformed_xy = _apply_matrix(matrix, _CONSTELLATION_5PT)
+    scrambled_xy = transformed_xy.copy()
+    scrambled_xy[[0, 1]] = scrambled_xy[[1, 0]]
+    candidate_points = _points_from_xy(scrambled_xy, prefix="CAND")
+    reference_points = _points_from_xy(_CONSTELLATION_5PT, prefix="FID")
+
+    def _prompt_confirm_no(message):
+        return False
+
+    with pytest.raises(RuntimeError, match="[Dd]eclined|confirm|abort"):
+        resolve_fiducial_correspondence(
+            candidate_points,
+            reference_points,
+            margin_fraction=_MARGIN_FRACTION,
+            assume_yes=False,
+            prompt_fn=_prompt_confirm_no,
+        )
+
+
+def test_resolve_fiducial_correspondence_assume_yes_skips_prompt_but_warns():
+    matrix = _similarity_matrix(1.5, 10.0, 20.0, 30.0)
+    transformed_xy = _apply_matrix(matrix, _CONSTELLATION_5PT)
+    scrambled_xy = transformed_xy.copy()
+    scrambled_xy[[0, 1]] = scrambled_xy[[1, 0]]
+    candidate_points = _points_from_xy(scrambled_xy, prefix="CAND")
+    reference_points = _points_from_xy(_CONSTELLATION_5PT, prefix="FID")
+
+    def _prompt_should_not_be_called(message):
+        raise AssertionError("prompt_fn should not be called when assume_yes=True")
+
+    result = resolve_fiducial_correspondence(
+        candidate_points,
+        reference_points,
+        margin_fraction=_MARGIN_FRACTION,
+        assume_yes=True,
+        prompt_fn=_prompt_should_not_be_called,
+    )
+
+    assert result.correspondence.best_assignment != (0, 1, 2, 3, 4)
+    assert len(result.warnings) == 1
+    assert isinstance(result.warnings[0], str) and len(result.warnings[0]) > 0
+
+
+def test_resolve_fiducial_correspondence_raises_if_prompt_needed_but_not_provided():
+    # If the non-positional-order confirmation branch is actually reached
+    # but no prompt_fn was supplied and assume_yes=False, this is a
+    # programmer error (caller forgot to wire up a way to ask) -- raise
+    # immediately and clearly, never silently default to yes or no.
+    matrix = _similarity_matrix(1.5, 10.0, 20.0, 30.0)
+    transformed_xy = _apply_matrix(matrix, _CONSTELLATION_5PT)
+    scrambled_xy = transformed_xy.copy()
+    scrambled_xy[[0, 1]] = scrambled_xy[[1, 0]]
+    candidate_points = _points_from_xy(scrambled_xy, prefix="CAND")
+    reference_points = _points_from_xy(_CONSTELLATION_5PT, prefix="FID")
+
+    with pytest.raises(ValueError, match="prompt_fn"):
+        resolve_fiducial_correspondence(
+            candidate_points,
+            reference_points,
+            margin_fraction=_MARGIN_FRACTION,
+            assume_yes=False,
+            prompt_fn=None,
+        )

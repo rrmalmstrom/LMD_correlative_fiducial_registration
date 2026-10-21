@@ -261,6 +261,133 @@ def compute_r_worst_case(reference_points: list[Point]) -> float:
 
 
 # ---------------------------------------------------------------------------
+# 1.5 Correspondence enforcement flow
+# ---------------------------------------------------------------------------
+
+
+class ResolvedCorrespondence(NamedTuple):
+    """Final result of resolve_fiducial_correspondence (plan Section 1.5).
+
+    `resolved_candidates` is candidate_points REORDERED so that
+    resolved_candidates[i] corresponds to reference_points[i] for every i
+    -- ready to feed directly as the `src_points` argument to
+    fit_affine_transform alongside reference_points as `dst_points`.
+
+    `correspondence` is the full CorrespondenceResult from
+    find_best_correspondence (1.4), kept for diagnostics/QC reporting.
+
+    `warnings` collects every non-blocking warning message raised along
+    the way (currently: only the assume-yes auto-proceed case). Plain
+    strings, not Python's `warnings` module, per plan Section 2.4 --
+    structured data a QC reporter can render, not console noise. Always
+    "warn" severity; anything more serious raises instead of appending
+    here.
+    """
+
+    resolved_candidates: list[Point]
+    correspondence: CorrespondenceResult
+    warnings: list[str]
+
+
+def resolve_fiducial_correspondence(
+    candidate_points: list[Point],
+    reference_points: list[Point],
+    margin_fraction: float,
+    assume_yes: bool = False,
+    prompt_fn=None,
+) -> ResolvedCorrespondence:
+    """Orchestrate the full correspondence resolution flow (plan Section
+    1.2 steps 2-4 / item 1.5):
+
+    1. Run find_best_correspondence (1.4) to get the best/second-best
+       assignment and residuals.
+    2. Compute threshold = margin_fraction * compute_r_worst_case(reference_points)
+       (plan Section 1.2.3 -- a pure geometry fraction, no instrument
+       noise data needed).
+    3. If margin <= threshold: HARD FAIL (raise RuntimeError) -- the
+       correspondence is genuinely ambiguous; refuse to proceed.
+    4. If best_assignment != naive positional order (0, 1, ..., n-1) but
+       passes the margin gate:
+       - assume_yes=True: auto-proceed, recording a loud warning string.
+       - assume_yes=False: call prompt_fn(message) -> bool for an
+         interactive y/n confirmation. If prompt_fn is None, raise
+         ValueError immediately (a required dependency for this branch
+         was not supplied -- never silently guess yes or no, since a
+         wrong fiducial correspondence has real physical consequences).
+         If prompt_fn returns False, raise RuntimeError (operator
+         declined; abort). If True, proceed silently (the operator's
+         explicit confirmation is itself the record; no extra warning
+         needed).
+    5. Otherwise (agrees with positional order): proceed silently.
+
+    Returns a ResolvedCorrespondence with candidate_points reordered to
+    align with reference_points.
+    """
+    correspondence = find_best_correspondence(candidate_points, reference_points)
+
+    r_worst_case = compute_r_worst_case(reference_points)
+    threshold = margin_fraction * r_worst_case
+
+    if correspondence.margin <= threshold:
+        raise RuntimeError(
+            "Fiducial correspondence is ambiguous: the best assignment's "
+            f"margin over the second-best ({correspondence.margin:.6g}) "
+            f"does not decisively exceed the threshold "
+            f"({threshold:.6g} = margin_fraction {margin_fraction} x "
+            f"R_worst_case {r_worst_case:.6g}). Refusing to proceed with "
+            "a correspondence this uncertain -- this may indicate a "
+            "damaged/wrong slide, a non-chiral fiducial design, or "
+            "measurement error."
+        )
+
+    warnings: list[str] = []
+    n = len(candidate_points)
+    naive_order = tuple(range(n))
+
+    if correspondence.best_assignment != naive_order:
+        message = (
+            "Best fiducial correspondence "
+            f"{correspondence.best_assignment} disagrees with the naive "
+            f"positional order {naive_order}, though it passes the "
+            f"decisiveness margin threshold (margin={correspondence.margin:.6g} "
+            f"> threshold={threshold:.6g})."
+        )
+        if assume_yes:
+            warnings.append(
+                "AUTO-PROCEEDING (--assume-yes) despite non-positional "
+                f"correspondence: {message}"
+            )
+        else:
+            if prompt_fn is None:
+                raise ValueError(
+                    "resolve_fiducial_correspondence needs to ask the "
+                    "operator to confirm a non-positional-order "
+                    "correspondence, but no prompt_fn was provided (and "
+                    "assume_yes=False). Pass a prompt_fn callable "
+                    "(message: str) -> bool, or set assume_yes=True to "
+                    "auto-proceed with a logged warning instead."
+                )
+            confirmed = prompt_fn(
+                f"{message} Continue using this inferred correspondence? [y/N]"
+            )
+            if not confirmed:
+                raise RuntimeError(
+                    "Operator declined to confirm the non-positional-order "
+                    f"fiducial correspondence. Aborting. ({message})"
+                )
+
+    resolved_candidates = [
+        candidate_points[j] for j in correspondence.best_assignment
+    ]
+
+    return ResolvedCorrespondence(
+        resolved_candidates=resolved_candidates,
+        correspondence=correspondence,
+        warnings=warnings,
+    )
+
+
+# ---------------------------------------------------------------------------
 # 1.6 Affine fit & residuals
 # ---------------------------------------------------------------------------
 

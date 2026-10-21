@@ -152,15 +152,14 @@ environment.yml, pyproject.toml, README.md, .gitignore
 plans/LMD_fiducial_matching_development_plan.md  <- THE SPEC, read this
 ```
 
-Last updated: 2026-10-20 (Phase 1.4 and 1.8 complete and verified green;
-1.3 check_constellation_shape() was implemented then REMOVED after design
-review -- found redundant with 1.4's correspondence search, see Notes;
-Section 3.5's bounds check redesigned to be relative to fitted fiducials
-(convex hull + expansion factor) instead of an absolute stage box, also
-documented in Notes (Phase 3, not yet implemented); fiducial-constellation
-test fixtures use real m0-m4 geometry; next up is Phase 1.5
-resolve_fiducial_correspondence(), now simplified with no shape-check
-sub-step)
+Last updated: 2026-10-20 (Phase 1.4, 1.5, and 1.8 complete and verified
+green, 43/43 tests passing; 1.3 check_constellation_shape() was
+implemented then REMOVED after design review -- found redundant with
+1.4's correspondence search, see Notes; Section 3.5's bounds check
+redesigned to be relative to fitted fiducials (convex hull + expansion
+factor) instead of an absolute stage box, also documented in Notes
+(Phase 3, not yet implemented); fiducial-constellation test fixtures use
+real m0-m4 geometry; next up is Phase 1.9 save_transform()/load_transform())
 
 ## Phase 0 — Scaffolding
 - [x] 0.1 Project scaffolding (conda env `lmd-fiducial-matching` created
@@ -189,8 +188,21 @@ sub-step)
       and a mirrored+scrambled+realistic-noise case per Section 1.2.1 —
       margin stays ~840 units, decisive); a synthetic symmetric square
       used only for the "ambiguous design -> R_worst_case near zero" test.
-- [ ] 1.5 resolve_fiducial_correspondence() full enforcement flow
-- [ ] 1.5 resolve_fiducial_correspondence() full enforcement flow
+- [x] 1.5 resolve_fiducial_correspondence() full enforcement flow — DONE,
+      tests passing (all 43/43, first implementation attempt). Returns
+      ResolvedCorrespondence(resolved_candidates, correspondence,
+      warnings: list[str]). Flow: find_best_correspondence ->
+      threshold = margin_fraction * compute_r_worst_case(reference) ->
+      hard-fail (RuntimeError) if margin <= threshold -> if best_assignment
+      != naive positional order: assume_yes=True appends a warning string
+      and proceeds; else calls prompt_fn(message)->bool (raises ValueError
+      immediately if prompt_fn is None and a prompt is actually needed --
+      never silently guesses); prompt declined -> RuntimeError; prompt
+      confirmed -> proceeds silently. No separate CorrespondenceWarning
+      NamedTuple (simplified per user request -- severity is always "warn"
+      here, so a severity field added no information); warnings are plain
+      strings. Ambiguous-margin test uses an exact square reference (its
+      own symmetries make margin=R_worst_case~0 exactly, deterministic).
 - [x] 1.6 TransformResult NamedTuple + fit_affine_transform() +
       compute_residuals() — DONE, tests passing (uses
       skimage.transform.AffineTransform.from_estimate, scikit-image
