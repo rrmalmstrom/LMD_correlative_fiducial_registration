@@ -47,11 +47,12 @@ and fixed; and an unfounded "real instrument noise" claim in the plan
 document itself was found and corrected. Read these Notes before touching
 `core.py` further -- they explain WHY several things look the way they do.)
 
-**NEXT: Phase 2** (Section 4.3 of plan) — parsers.py, writer.py,
-config.py, cli.py. This is genuinely new, unstarted work (those 4 module
-files are still trivial stubs, confirmed by direct inspection). Proceed
-in order through items 2.1-2.9, same TDD pattern (write failing test
-first, then implement). Key things to remember from the plan for Phase 2:
+**PHASE 2: IN PROGRESS.** Item 2.1 (YAML config module, config.py) is
+DONE — 9/9 tests passing in tests/test_config.py, full suite 69/69 green.
+**NEXT: item 2.2** (instrument registry, in parsers.py — still a trivial
+stub, confirmed by direct inspection). Proceed in order through items
+2.2-2.9, same TDD pattern (write failing test first, then implement).
+Key things to remember from the plan for the rest of Phase 2:
 - PALMRobo format is tab-delimited, TWO physical lines per element (main
   data row + `.`-prefixed coordinate row `.\t{x},{y}`), name comes from
   the `Comment` column (11th column, 0-indexed 10), NO footer section.
@@ -186,7 +187,25 @@ of the above. NEXT: Phase 2, starting with item 2.1 (YAML config module))
       60/60. This gates Phase 2 per the plan.
 
 ## Phase 2 — Parsers, writer, orchestration
-- [ ] 2.1 YAML config module
+- [x] 2.1 YAML config module — DONE, tests passing (9/9 in
+      tests/test_config.py). `load_config(path=None) -> dict`: with no
+      path, returns a built-in default config (`_BUILTIN_DEFAULTS` /
+      `_BUILTIN_INSTRUMENTS` module constants, kept in sync with
+      `config/qc_thresholds.example.yaml` by convention, not by loading
+      that file at runtime); with a path, loads+parses YAML, raises a
+      clear ValueError if the required top-level `defaults:` key is
+      missing (not a downstream KeyError), tolerates a missing
+      `instruments:` key (defaults to `{}`), and lets FileNotFoundError
+      propagate as-is for a nonexistent path (already a clear, specific
+      built-in exception -- not wrapped). `resolve_instrument_config(config,
+      instrument_type, cli_overrides=None) -> dict`: merges
+      `defaults` -> `instruments[instrument_type]` (falls back to
+      defaults-only if the instrument has no block, rather than raising --
+      supports onboarding a new instrument before its config block
+      exists) -> `cli_overrides`, in increasing precedence, per Section
+      2.1. Pure function, does not mutate its inputs (verified by a
+      dedicated test). Full suite re-verified green after this addition:
+      69/69.
 - [ ] 2.2 Instrument registry
 - [ ] 2.3 PALMRobo parser (corrected format) + detect_palmrobo()
 - [ ] 2.4 Generic CSV parser template + detect_generic_csv()
