@@ -47,25 +47,33 @@ and fixed; and an unfounded "real instrument noise" claim in the plan
 document itself was found and corrected. Read these Notes before touching
 `core.py` further -- they explain WHY several things look the way they do.)
 
-**PHASE 2: IN PROGRESS.** Items 2.1 (config.py), 2.3+2.4+2.2 (parsers.py)
-are DONE — full suite 91/91 green. NOTE on sequencing: 2.3 (PALMRobo
-parser) and 2.4 (generic CSV parser) were deliberately built BEFORE 2.2
-(instrument registry), per explicit user direction, even though the plan
-lists 2.2 first -- registry dispatch isn't meaningfully testable without
-real parser/detector functions to dispatch to. **IMPORTANT -- read the
-2026-10-23 Notes entry below before touching config.py or any CLI work
-that uses it**: `load_config`/`resolve_instrument_config` were REVISED
-post-implementation to remove all built-in defaults and silent fallbacks
--- `--config` is now a REQUIRED CLI arg (no "omit it to get defaults"
-path), and every `instrument_type` used MUST have its own explicit block
-(even an empty `{}`) under the config file's `instruments:` section, or
+**PHASE 2: IN PROGRESS.** Items 2.1 (config.py), 2.3+2.4+2.2 (parsers.py),
+2.5 (writer.py) are DONE — full suite 102/102 green. NOTE on sequencing:
+2.3 (PALMRobo parser) and 2.4 (generic CSV parser) were deliberately
+built BEFORE 2.2 (instrument registry), per explicit user direction, even
+though the plan lists 2.2 first -- registry dispatch isn't meaningfully
+testable without real parser/detector functions to dispatch to.
+**IMPORTANT -- read the 2026-10-23 Notes entry below before touching
+config.py or any CLI work that uses it**: `load_config`/
+`resolve_instrument_config` were REVISED post-implementation to remove
+all built-in defaults and silent fallbacks -- `--config` is now a
+REQUIRED CLI arg (no "omit it to get defaults" path), and every
+`instrument_type` used MUST have its own explicit block (even an empty
+`{}`) under the config file's `instruments:` section, or
 `resolve_instrument_config` raises. Keep this same "no silent fallback,
 fail loudly on anything unconfigured" philosophy in mind when building
 the CLI (2.7/2.9) -- `--config` must be parsed as required, not optional.
-**NEXT: item 2.5** (PALMRobo writer, in writer.py — still a trivial stub,
-confirmed by direct inspection). Proceed in order through items 2.5-2.9,
-same TDD pattern (write failing test first, then implement). Key things
-to remember from the plan for the rest of Phase 2:
+**NEXT: item 2.6** (measured-vs-intended check -- the most involved item
+in Phase 2, see its detailed design in plan Section 2.6: correspondence
+search reuse, rotation+translation-only rigid fit with reflection
+EXCLUDED, fiducial-count-mismatch rescue flow for fewer-measured-than-
+intended, immediate hard-fail for more-measured-than-intended). This item
+has no dedicated module yet -- it likely belongs in `core.py` (reusing
+1.4/1.5's correspondence machinery directly) or a new function group
+within it; read plan Section 2.6 in full before starting, it is the
+longest and most design-heavy single item in Phase 2. Proceed with the
+same TDD pattern (write failing test first, then implement) through items
+2.6-2.9. Key things to remember from the plan for the rest of Phase 2:
 - PALMRobo format is tab-delimited, TWO physical lines per element (main
   data row + `.`-prefixed coordinate row `.\t{x},{y}`), name comes from
   the `Comment` column (11th column, 0-indexed 10), NO footer section.
@@ -325,7 +333,40 @@ of the above. NEXT: Phase 2, starting with item 2.1 (YAML config module))
       Full suite re-verified green after 2.2+2.3+2.4 together: 88/88.
       `black .` reformatted tests/test_parsers.py (no logic changes);
       re-verified green again after formatting.
-- [ ] 2.5 PALMRobo writer (corrected format)
+- [x] 2.5 PALMRobo writer (corrected format) — DONE, tests passing
+      (11/11 in tests/test_writer.py). `write_palmrobo(points, path,
+      encoding="utf-8")` in `writer.py`: reproduces the exact structure of
+      the real, authoritative sample file
+      `simplifed_PALM_import:export_format.txt` -- same header block
+      (`PALMRobo Elements`, `Version:`, `Date, Time :` with a dummy
+      timestamp, blank line, `MICROMETER`, `Elements :`, blank line), same
+      literal tab-separated column header row, then for each point: a
+      blank separator line, a main-data row (dummy/placeholder values in
+      every column except `No` -- a simple running index -- and `Comment`,
+      set to the point's real `name`, with a TRAILING EMPTY `Coordinates`
+      column per Section 1.5), followed by a `.\t{x},{y}` coordinate line
+      using the point's real `x, y`. No footer section (confirmed absent
+      via an explicit test). Handles 0, 1, and many points correctly;
+      names containing spaces (e.g. the real `ROI_0_center circle_40x`)
+      round-trip exactly, since the Comment field is just one more
+      tab-separated value with no extra internal delimiting. `encoding`
+      param defaults to "utf-8" but is fully respected if overridden
+      (e.g. "cp1252") -- per Section 2.5's still-unconfirmed real-encoding
+      open question, this writer doesn't hardcode an assumption either
+      way. **Per explicit user direction**, added a dedicated test
+      (`test_write_palmrobo_matches_real_sample_file_structure_exactly`)
+      that round-trips the REAL sample file's own 9 points (parsed
+      directly from `simplifed_PALM_import:export_format.txt` via the
+      already-verified `parse_palmrobo`, not a second hand-copied fixture)
+      through `write_palmrobo` and verifies: the literal first line, the
+      exact column header row, matching per-element Comment/coordinate
+      values, the same two-line-element-plus-blank-line body pattern
+      (verified independently on both the real file and the written
+      file), and no footer in either -- a direct structural comparison
+      against the real sample file itself, not just the plan's prose
+      description of the format. Full suite re-verified green after this
+      addition: 102/102; `black .` reformatted tests/test_writer.py only
+      (no logic changes), re-verified green again after formatting.
 - [ ] 2.6 Measured-vs-intended check (correspondence + rigid fit + count-mismatch rescue)
 - [ ] 2.7 CLI entry point (lmd-register)
 - [ ] 2.8 Phase 2 integration tests
