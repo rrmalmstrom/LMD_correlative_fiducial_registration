@@ -23,9 +23,14 @@ from lmd_fiducial_matching.parsers import (
     INSTRUMENT_REGISTRY,
     InstrumentSpec,
     select_parser,
+    extract_z_values,
+    average_z_values,
 )
 
 FIXTURES_DIR = Path(__file__).parent / "fixtures"
+REAL_SAMPLE_PATH = (
+    Path(__file__).parent.parent / "simplifed_PALM_import:export_format.txt"
+)
 
 
 # ---------------------------------------------------------------------------
@@ -301,3 +306,78 @@ def test_select_parser_real_registry_no_match_warning_end_to_end(caplog):
     assert points[0].name == "FID0"
     assert len(caplog.records) == 1
     assert "generic_csv" in caplog.records[0].message
+
+
+# ---------------------------------------------------------------------------
+# Z-value extraction (for the writer's Z-column logic -- see tests/test_writer.py
+# and PROGRESS.md for the full design discussion: fiducial rows in the
+# output file carry their own REAL per-fiducial Z value from the LMD
+# fiducial file; target/ROI rows get the AVERAGE of the LMD file's own
+# fiducial Z values, since no non-LMD instrument provides real Z data)
+# ---------------------------------------------------------------------------
+
+
+def test_extract_z_values_reads_real_z_column_from_palmrobo_file():
+    """extract_z_values(path) -> list[float] reads the Z column (8th
+    column, 0-indexed 7) from each main-data row of a PALMRobo file, in
+    row order -- these are the real sample's actual m0-m4 Z values.
+    """
+    z_values = extract_z_values(FIXTURES_DIR / "palmrobo_fiducials_only.txt")
+
+    assert z_values == [
+        pytest.approx(6612.0),
+        pytest.approx(6612.0),
+        pytest.approx(6612.0),
+        pytest.approx(6620.0),
+        pytest.approx(6603.0),
+    ]
+
+
+def test_extract_z_values_matches_real_sample_file_exactly():
+    """Regression/fidelity check against the REAL authoritative sample
+    file's own 9 Z values (not just the synthetic fixture copy).
+    """
+    z_values = extract_z_values(REAL_SAMPLE_PATH)
+
+    assert z_values == [
+        pytest.approx(v)
+        for v in [
+            6612.0,
+            6612.0,
+            6612.0,
+            6620.0,
+            6603.0,
+            6229.0,
+            6610.0,
+            6607.0,
+            6607.0,
+        ]
+    ]
+
+
+def test_extract_z_values_raises_clear_error_on_nonexistent_file():
+    with pytest.raises(FileNotFoundError):
+        extract_z_values(FIXTURES_DIR / "does_not_exist.txt")
+
+
+def test_extract_z_values_raises_clear_error_on_non_numeric_z():
+    """A malformed Z column (non-numeric) must raise a clear error, not
+    silently return garbage -- consistent with parse_palmrobo's existing
+    fail-loudly behavior on malformed coordinate values.
+    """
+    with pytest.raises(ValueError, match="(?i)z"):
+        extract_z_values(FIXTURES_DIR / "palmrobo_bad_z.txt")
+
+
+def test_average_z_values_computes_simple_mean():
+    assert average_z_values([6612.0, 6612.0, 6612.0, 6620.0, 6603.0]) == pytest.approx(
+        (6612.0 + 6612.0 + 6612.0 + 6620.0 + 6603.0) / 5
+    )
+
+
+def test_average_z_values_raises_on_empty_list():
+    """Averaging zero Z values is meaningless -- raise a clear error
+    rather than a confusing ZeroDivisionError or silent NaN.
+    """
+    with pytest.raises(ValueError, match="(?i)empty"):
+        average_z_values([])

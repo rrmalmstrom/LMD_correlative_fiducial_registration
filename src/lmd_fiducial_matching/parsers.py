@@ -43,6 +43,8 @@ _PALMROBO_FIRST_LINE = "PALMRobo Elements"
 _COMMENT_COLUMN_INDEX = 10  # 0-indexed: Type,Color,Thickness,No,Laser
 # function,CutShot,Area,Z,Well,Objective,Comment -> Comment is the 11th
 # column, index 10.
+_Z_COLUMN_INDEX = 7  # 0-indexed: Type,Color,Thickness,No,Laser
+# function,CutShot,Area,Z -> Z is the 8th column, index 7.
 
 
 def _read_text_with_encoding_fallback(path: str | Path) -> str:
@@ -191,6 +193,106 @@ def detect_palmrobo(path: str | Path) -> bool:
 
     first_line = text.split("\n", 1)[0].rstrip("\r")
     return first_line == _PALMROBO_FIRST_LINE
+
+
+def extract_z_values(path: str | Path) -> list[float]:
+    """Extract the Z column (8th column, 0-indexed 7) from every
+    main-data row of a PALMRobo file, in row order.
+
+    This exists specifically to support the writer's Z-column logic
+    (plan Section 2.5, REVISED -- see PROGRESS.md for the full design
+    discussion): the LMD fiducial reference file's own Z values are REAL
+    measured data (unlike the non-LMD instrument file, which never
+    carries any usable Z information for this pipeline), and the output
+    file's fiducial rows must carry through each fiducial's own real Z
+    value, while target/ROI rows use the AVERAGE of these Z values (see
+    average_z_values below) as the best available estimate.
+
+    This is intentionally a SEPARATE function from parse_palmrobo rather
+    than an extra field on Point -- Point is deliberately 2D-only (no `z`
+    field), since none of the core 2D affine-fitting/correspondence math
+    in core.py needs it; Z is purely a writer/output-format concern,
+    confined to parsers.py and writer.py.
+
+    Raises FileNotFoundError if the file doesn't exist (propagated as-is).
+    Raises ValueError with a clear message if the file is malformed (no
+    column header row found, a main-data row has too few columns to reach
+    Z, or a Z value is non-numeric) or truncated (mirrors parse_palmrobo's
+    error-handling exactly, since both functions walk the same body
+    structure).
+    """
+    text = _read_text_with_encoding_fallback(path)
+    lines = text.split("\n")
+    lines = [line[:-1] if line.endswith("\r") else line for line in lines]
+
+    header_row_index = None
+    for i, line in enumerate(lines):
+        if line.startswith("Type\t"):
+            header_row_index = i
+            break
+
+    if header_row_index is None:
+        raise ValueError(
+            f"PALMRobo file '{path}' does not contain the expected column "
+            "header row (a line starting with 'Type\\t'). This file may "
+            "not be in the PALMRobo format, or the header block is "
+            "malformed."
+        )
+
+    body_lines = lines[header_row_index + 1 :]
+
+    z_values: list[float] = []
+    i = 0
+    n = len(body_lines)
+    while i < n:
+        line = body_lines[i]
+        if line.strip() == "":
+            i += 1
+            continue
+
+        fields = line.split("\t")
+        if len(fields) <= _Z_COLUMN_INDEX:
+            raise ValueError(
+                f"PALMRobo file '{path}': main-data line {header_row_index + i + 2} "
+                f"has only {len(fields)} tab-separated field(s), but at "
+                f"least {_Z_COLUMN_INDEX + 1} are required to reach the Z "
+                f"column. Line contents: {line!r}"
+            )
+
+        z_str = fields[_Z_COLUMN_INDEX]
+        try:
+            z = float(z_str)
+        except ValueError as exc:
+            raise ValueError(
+                f"PALMRobo file '{path}': main-data line "
+                f"{header_row_index + i + 2} has a non-numeric Z value: "
+                f"{z_str!r}"
+            ) from exc
+
+        z_values.append(z)
+        i += 2  # skip the following coordinate line
+
+    return z_values
+
+
+def average_z_values(z_values: list[float]) -> float:
+    """Compute the simple arithmetic mean of `z_values`.
+
+    Used to derive a single representative Z value for target/ROI rows in
+    the writer's output (plan Section 2.5, REVISED), since no non-LMD
+    instrument provides real per-target Z data -- the average of the LMD
+    fiducial file's own real Z values is the best available estimate.
+
+    Raises ValueError on an empty list -- averaging zero values is
+    meaningless; a clear error here is preferable to a confusing
+    ZeroDivisionError or a silently-returned NaN.
+    """
+    if not z_values:
+        raise ValueError(
+            "average_z_values received an empty list -- cannot compute an "
+            "average of zero Z values."
+        )
+    return sum(z_values) / len(z_values)
 
 
 # ---------------------------------------------------------------------------

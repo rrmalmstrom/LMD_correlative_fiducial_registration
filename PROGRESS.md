@@ -367,6 +367,76 @@ of the above. NEXT: Phase 2, starting with item 2.1 (YAML config module))
       description of the format. Full suite re-verified green after this
       addition: 102/102; `black .` reformatted tests/test_writer.py only
       (no logic changes), re-verified green again after formatting.
+- [x] 2.5 REVISION (2026-10-23) — real Z-column support + numeric
+      formatting fixes, per explicit user direction after reviewing a
+      generated example output file. **Design clarified by user**: the
+      LMD fiducial reference file's own Z values are REAL measured data;
+      the non-LMD instrument file is NEVER a source of usable Z data for
+      this pipeline (ignored even if present). Output file semantics:
+      fiducial rows carry their OWN real per-fiducial Z value (matched by
+      identity, NOT averaged/transformed) AND their X,Y must be the
+      TRANSFORMED coordinates (not a raw pass-through of the LMD file's
+      own fiducial X,Y) -- this is deliberate, so the operator can
+      physically drive the LMD stage to each of the 5 output fiducial
+      positions and visually confirm the transform actually landed on the
+      real fiducial marks (a pass-through would make this check
+      meaningless, since it wouldn't depend on the transform at all).
+      Target/ROI rows carry the AVERAGE of the LMD fiducial file's real Z
+      values (no non-LMD instrument provides real per-target Z) and their
+      transformed X,Y. **New functions in parsers.py**: `extract_z_values(path)
+      -> list[float]` (reads the Z column, 8th column/0-indexed 7, from
+      every main-data row of a PALMRobo file, in row order; shares the
+      same body-walking/error-handling structure as parse_palmrobo) and
+      `average_z_values(z_values) -> float` (simple arithmetic mean,
+      raises ValueError on an empty list). Both are SEPARATE from Point
+      (which stays 2D-only, no `z` field -- Z is purely a writer/output-
+      format concern, confined to parsers.py/writer.py, not something the
+      core 2D affine-fitting math needs). New fixture
+      `tests/fixtures/palmrobo_bad_z.txt` (non-numeric Z) for the
+      error-path test. **`write_palmrobo`'s signature CHANGED** (breaking
+      change from the original 2.5 entry above) to
+      `write_palmrobo(points, z_values, path, encoding="utf-8")` --
+      `z_values` is a REQUIRED, parallel-to-`points` argument (same
+      length, same order, no default), raising ValueError immediately on
+      a length mismatch -- consistent with this session's broader
+      "no silent defaults, fail loudly" correction (see the 2026-10-23
+      config.py entry above). The function itself is agnostic to HOW
+      z_values was built; that's the caller's (eventually the CLI
+      orchestration's, item 2.7) responsibility. **Numeric formatting bug
+      also found and fixed during the SAME review** (a second, independent
+      correction from the user after inspecting the example file): the Z
+      column must be a PLAIN INTEGER string (e.g. '6612', matching the
+      real sample exactly) -- `_format_z()` now does `str(round(z))`,
+      so an averaged non-integer Z (e.g. 6611.8) is rounded, not
+      truncated or left as a decimal. X,Y coordinates must have EXACTLY
+      ONE decimal place (e.g. '132289.3', matching the real sample
+      exactly, even though raw transform math can produce long floating-
+      point tails) -- `_format_coordinate()` now does `f"{value:.1f}"`.
+      Updated `tests/test_writer.py` throughout: `_sample_z_values()`
+      fixture changed to integer-valued Z's (matching the real format's
+      actual convention); added 4 new dedicated numeric-formatting tests
+      (Z-as-integer for both a non-integer and an exact-integer input,
+      X/Y-one-decimal for both a long-tailed float and an exact whole
+      number); the real-sample-file structural-comparison test and the
+      new end-to-end Z-design test were both updated to also verify Z
+      values (not just names/coordinates) and to expect the ROUNDED
+      average, not the raw float average. Regenerated
+      `examples/example_writer_output.txt` (a real, hand-reviewed example
+      output file created specifically for this user review cycle,
+      written via `write_palmrobo` from the real sample file's own 9
+      points) and visually confirmed correct by the user before
+      committing. Full suite re-verified green after all of the above:
+      115/115; `black .` reformatted parsers.py/test_parsers.py/
+      test_writer.py (no logic changes), re-verified green again after
+      formatting. **Open follow-up, explicitly deferred by user for a
+      later discussion** (not yet designed): what values should populate
+      the REMAINING dummy/placeholder columns (Type, Color, Thickness,
+      Laser function, CutShot, Area, Well, Objective) -- currently all
+      fixed constants, same for every row. This is a known, acknowledged
+      gap, not an oversight -- revisit before considering the writer
+      "final" for real LMD use, likely right after or alongside item 2.6/
+      2.7 (CLI orchestration) once it's clearer what data (if any) the
+      pipeline has access to for these columns.
 - [ ] 2.6 Measured-vs-intended check (correspondence + rigid fit + count-mismatch rescue)
 - [ ] 2.7 CLI entry point (lmd-register)
 - [ ] 2.8 Phase 2 integration tests
