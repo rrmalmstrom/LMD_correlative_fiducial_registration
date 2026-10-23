@@ -25,6 +25,9 @@ from lmd_fiducial_matching.parsers import (
     select_parser,
     extract_z_values,
     average_z_values,
+    PalmroboRowMetadata,
+    extract_row_metadata,
+    build_target_metadata_rows,
 )
 
 FIXTURES_DIR = Path(__file__).parent / "fixtures"
@@ -381,3 +384,118 @@ def test_average_z_values_raises_on_empty_list():
     """
     with pytest.raises(ValueError, match="(?i)empty"):
         average_z_values([])
+
+
+# ---------------------------------------------------------------------------
+# Full per-row metadata pass-through (plan Section 2.5, SECOND revision --
+# see PROGRESS.md for the full design discussion): fiducial rows in the
+# output file pass through ALL non-coordinate columns verbatim from the
+# LMD fiducial file's own matching row (except X,Y, which come from the
+# transform); target/ROI rows pass through ALL non-coordinate columns
+# (except Comment/Z, already handled) from the LMD fiducial file's FIRST
+# row specifically, with `no` continuing to increment from the last
+# fiducial's `no`.
+# ---------------------------------------------------------------------------
+
+
+def test_palmrobo_row_metadata_is_a_namedtuple_with_expected_fields():
+    m = PalmroboRowMetadata(
+        type="Dot",
+        color="blue",
+        thickness="11",
+        no=3,
+        laser_function="LPC",
+        cutshot="0,0",
+        area="0.000",
+        z=6612.0,
+        well="manual",
+        objective="63x - LD Plan-Neofluar 63x/0.75 Korr M27",
+    )
+    assert m.type == "Dot"
+    assert m.color == "blue"
+    assert m.thickness == "11"
+    assert m.no == 3
+    assert m.laser_function == "LPC"
+    assert m.cutshot == "0,0"
+    assert m.area == "0.000"
+    assert m.z == 6612.0
+    assert m.well == "manual"
+    assert m.objective == "63x - LD Plan-Neofluar 63x/0.75 Korr M27"
+
+
+def test_extract_row_metadata_reads_all_columns_from_real_sample_file():
+    """extract_row_metadata(path) -> list[PalmroboRowMetadata] reads every
+    non-coordinate, non-Comment column from each main-data row, in row
+    order -- confirmed against the REAL sample file's own first and last
+    (9th) rows.
+    """
+    rows = extract_row_metadata(REAL_SAMPLE_PATH)
+
+    assert len(rows) == 9
+
+    first = rows[0]  # m0_40X_cross_center's row
+    assert first.type == "Dot"
+    assert first.color == "blue"
+    assert first.thickness == "11"
+    assert first.no == 3
+    assert first.laser_function == "LPC"
+    assert first.cutshot == "0,0"
+    assert first.area == "0.000"
+    assert first.z == pytest.approx(6612.0)
+    assert first.well == "manual"
+    assert first.objective == "63x - LD Plan-Neofluar 63x/0.75 Korr M27"
+
+    last = rows[8]  # ROI_03_circle_center_40x's row
+    assert last.no == 82
+    assert last.objective == "40x - LD Plan-Neofluar 40x/0.6 Korr M27"
+    assert last.z == pytest.approx(6607.0)
+
+
+def test_extract_row_metadata_raises_clear_error_on_nonexistent_file():
+    with pytest.raises(FileNotFoundError):
+        extract_row_metadata(FIXTURES_DIR / "does_not_exist.txt")
+
+
+def test_build_target_metadata_rows_copies_first_fiducial_row_with_incrementing_no():
+    """build_target_metadata_rows(first_fiducial_row, count, average_z) ->
+    list[PalmroboRowMetadata]: builds `count` PalmroboRowMetadata entries,
+    each an exact copy of `first_fiducial_row` EXCEPT `no` (incrementing
+    from first_fiducial_row.no + 1, +2, ...) and `z` (replaced with
+    `average_z` on every entry) -- per the user's explicit design:
+    targets copy everything from the LMD file's FIRST row, except name
+    (handled separately via Point.name), coordinates (handled separately
+    via the transform), Z (averaged), and No (continues incrementing).
+    """
+    first_fiducial_row = PalmroboRowMetadata(
+        type="Dot",
+        color="blue",
+        thickness="11",
+        no=3,
+        laser_function="LPC",
+        cutshot="0,0",
+        area="0.000",
+        z=6612.0,
+        well="manual",
+        objective="63x - LD Plan-Neofluar 63x/0.75 Korr M27",
+    )
+    last_fiducial_no = 51  # as if this were the 5th fiducial's No
+
+    target_rows = build_target_metadata_rows(
+        first_fiducial_row,
+        count=3,
+        average_z=6611.8,
+        starting_no=last_fiducial_no + 1,
+    )
+
+    assert len(target_rows) == 3
+    for i, row in enumerate(target_rows):
+        assert row.type == "Dot"
+        assert row.color == "blue"
+        assert row.thickness == "11"
+        assert row.laser_function == "LPC"
+        assert row.cutshot == "0,0"
+        assert row.area == "0.000"
+        assert row.well == "manual"
+        assert row.objective == "63x - LD Plan-Neofluar 63x/0.75 Korr M27"
+        assert row.z == pytest.approx(6611.8)
+        assert row.no == 52 + i  # 52, 53, 54: continues from last_fiducial_no + 1

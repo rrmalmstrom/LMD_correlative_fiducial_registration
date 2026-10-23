@@ -12,24 +12,30 @@ the same tab-separated column header row, the same two-physical-line
 element layout (main data row + "."-prefixed coordinate row) separated by
 blank lines, and NO footer section.
 
-DESIGN NOTE -- the Z column (REVISED, see PROGRESS.md for the full design
-discussion): the LMD fiducial reference file's own Z values are REAL
-measured data; the non-LMD instrument file never provides usable Z data
-for this pipeline at all (and is ignored even if it happens to have some).
-Point itself is deliberately kept 2D-only (no `z` field -- see core.py),
-since none of the core affine-fitting/correspondence math needs Z; it is
-purely a writer/output-format concern. Callers of write_palmrobo (the CLI
-orchestration, plan Section 2.7) are therefore responsible for building a
-`z_values` list PARALLEL to `points`, with the intended semantics:
-  - fiducial rows: each fiducial's OWN real, individual Z value, carried
-    through unchanged from the LMD fiducial reference file (matched by
-    fiducial identity/order) -- NOT averaged, NOT transformed.
-  - target/ROI rows: the AVERAGE of the LMD fiducial file's own Z values
-    (via parsers.extract_z_values + parsers.average_z_values), since no
-    non-LMD instrument provides real per-target Z data, and this average
-    is the best available single estimate.
-This module has no opinion on how z_values was built -- it just writes
-whatever Z value it's given for each point, in the same order.
+DESIGN NOTE -- full per-row metadata pass-through (SECOND revision, see
+PROGRESS.md for the full design discussion): per explicit user direction,
+EVERY non-coordinate, non-Comment column is now real, passed-through
+data -- there are no tool-invented dummy placeholders left. The intended
+semantics (built by this module's caller, the CLI orchestration, plan
+Section 2.7):
+  - fiducial rows: EVERY column (Type, Color, Thickness, No, Laser
+    function, CutShot, Area, Z, Well, Objective) copied VERBATIM from
+    that same fiducial's own row in the LMD fiducial reference file
+    (matched by fiducial identity/order) -- only X,Y (from the fitted
+    transform) and Comment (the name, from Point.name) are not part of
+    this pass-through.
+  - target/ROI rows: every column copied from the LMD fiducial file's
+    FIRST row specifically (positionally first, not matched by name),
+    EXCEPT `z` (replaced with the average of all fiducial Z values, since
+    no non-LMD instrument provides real per-target Z data) and `no`
+    (continues incrementing past the last fiducial's `no`). See
+    parsers.build_target_metadata_rows, which builds exactly this.
+`Point` itself stays 2D-only (no `z` field, no metadata fields) -- none
+of this metadata is used by the core 2D affine-fitting/correspondence
+math in core.py; it is purely a writer/output-format pass-through
+concern, confined to parsers.py/writer.py. This module has no opinion on
+how the `metadata` list was built -- it just writes whatever
+PalmroboRowMetadata it's given for each point, in the same order.
 """
 
 from __future__ import annotations
@@ -38,27 +44,12 @@ from pathlib import Path
 from typing import Sequence
 
 from lmd_fiducial_matching.core import Point
+from lmd_fiducial_matching.parsers import PalmroboRowMetadata
 
 _COLUMN_HEADER_ROW = (
     "Type\tColor\tThickness\tNo\tLaser function\tCutShot\tArea\tZ\tWell\t"
     "Objective\tComment\tCoordinates\t"
 )
-
-# Dummy/placeholder values for every main-data column except `No` (a
-# simple running index), `Z` (a REAL value, passed in per-point -- see
-# module docstring), and `Comment` (the point's real name) -- the LMD
-# only actually consumes Comment + Z + the following coordinate line to
-# place each element; these other columns exist structurally in the
-# format but their specific values are not meaningful inputs available to
-# this tool's pipeline.
-_DUMMY_TYPE = "Dot"
-_DUMMY_COLOR = "blue"
-_DUMMY_THICKNESS = "11"
-_DUMMY_LASER_FUNCTION = "LPC"
-_DUMMY_CUTSHOT = "0,0"
-_DUMMY_AREA = "0.000"
-_DUMMY_WELL = "manual"
-_DUMMY_OBJECTIVE = "40x - LD Plan-Neofluar 40x/0.6 Korr M27"
 
 
 def _format_z(z: float) -> str:
@@ -83,27 +74,26 @@ def _format_coordinate(value: float) -> str:
     return f"{value:.1f}"
 
 
-def _format_main_data_row(no: int, name: str, z: float) -> str:
-    """Build a main-data row: tab-separated placeholder values for every
-    column except `No` (a simple running index, just to give each element
-    a distinct value in a column the real sample always populates), `Z`
-    (the point's REAL Z value, formatted as a plain integer -- see module
-    docstring for how callers should determine this per-point), and
-    `Comment` (the point's real name), with a trailing EMPTY
-    `Coordinates` column (plan Section 1.5 -- the actual coordinate value
-    lives on the following line, not this one).
+def _format_main_data_row(name: str, metadata: PalmroboRowMetadata) -> str:
+    """Build a main-data row: every column taken verbatim from `metadata`
+    (see module docstring for how callers should determine this per-row
+    -- real per-fiducial pass-through vs. first-fiducial-row-based target
+    construction), except `Z` (formatted as a plain integer) and
+    `Comment` (the point's real `name`, not part of PalmroboRowMetadata),
+    with a trailing EMPTY `Coordinates` column (plan Section 1.5 -- the
+    actual coordinate value lives on the following line, not this one).
     """
     fields = [
-        _DUMMY_TYPE,
-        _DUMMY_COLOR,
-        _DUMMY_THICKNESS,
-        str(no),
-        _DUMMY_LASER_FUNCTION,
-        _DUMMY_CUTSHOT,
-        _DUMMY_AREA,
-        _format_z(z),
-        _DUMMY_WELL,
-        _DUMMY_OBJECTIVE,
+        metadata.type,
+        metadata.color,
+        metadata.thickness,
+        str(metadata.no),
+        metadata.laser_function,
+        metadata.cutshot,
+        metadata.area,
+        _format_z(metadata.z),
+        metadata.well,
+        metadata.objective,
         name,
         "",  # trailing empty Coordinates column
     ]
@@ -121,7 +111,7 @@ def _format_coordinate_row(x: float, y: float) -> str:
 
 def write_palmrobo(
     points: Sequence[Point],
-    z_values: Sequence[float],
+    metadata: Sequence[PalmroboRowMetadata],
     path: str | Path,
     encoding: str = "utf-8",
 ) -> None:
@@ -130,36 +120,38 @@ def write_palmrobo(
     real sample file exactly: the same header block, column header row,
     two-physical-line element layout, and no footer.
 
-    `z_values` must be the SAME LENGTH as `points` (one Z value per
-    point, in the same order) -- this is a required, parallel argument
+    `metadata` must be the SAME LENGTH as `points` (one PalmroboRowMetadata
+    per point, in the same order) -- this is a required, parallel argument
     with no default, consistent with this project's "fail loudly, no
     silent defaults" philosophy (plan Section 2.4): a mismatch is a
     caller bug and raises ValueError immediately rather than silently
     truncating, padding, or guessing. See the module docstring for the
-    intended semantics of what Z value each point should carry (real
-    per-fiducial Z vs. averaged target Z) -- this function itself is
-    agnostic to that and just writes whatever it's given.
+    intended semantics of how each point's metadata should be determined
+    (real per-fiducial pass-through vs. first-fiducial-row-based target
+    construction) -- this function itself is agnostic to that and just
+    writes whatever it's given.
 
-    Each point becomes one element: a main-data row (dummy values in
-    every column except `Comment`, set to the point's real `name`, and
-    `Z`, set to the point's corresponding `z_values` entry) followed by a
-    coordinate row using the point's real `x, y`. Consecutive elements
-    (and the first element after the column header row) are separated by
-    a single blank line, mirroring the real sample's structure exactly.
+    Each point becomes one element: a main-data row (every column taken
+    verbatim from the point's corresponding `metadata` entry, except
+    `Comment`, set to the point's real `name`) followed by a coordinate
+    row using the point's real `x, y`. Consecutive elements (and the
+    first element after the column header row) are separated by a single
+    blank line, mirroring the real sample's structure exactly.
 
     `encoding` defaults to "utf-8" but can be overridden (e.g. "cp1252")
     -- the real PALMRobo export's encoding is not yet confirmed (plan
     Section 2.5's open question); this writer does not hardcode an
     assumption either way.
     """
-    if len(points) != len(z_values):
+    if len(points) != len(metadata):
         raise ValueError(
-            "write_palmrobo requires z_values to be the same length as "
-            f"points; got {len(points)} points but {len(z_values)} "
-            "z_values. z_values must be a PARALLEL list (one Z value per "
-            "point, in the same order) -- see the module docstring for "
-            "the intended semantics (real per-fiducial Z vs. averaged "
-            "target Z)."
+            "write_palmrobo requires metadata to be the same length as "
+            f"points; got {len(points)} points but {len(metadata)} "
+            "metadata entries. metadata must be a PARALLEL list (one "
+            "PalmroboRowMetadata per point, in the same order) -- see "
+            "the module docstring for the intended semantics (real "
+            "per-fiducial pass-through vs. first-fiducial-row-based "
+            "target construction)."
         )
 
     lines: list[str] = [
@@ -173,9 +165,9 @@ def write_palmrobo(
         _COLUMN_HEADER_ROW,
     ]
 
-    for i, (point, z) in enumerate(zip(points, z_values), start=1):
+    for point, row_metadata in zip(points, metadata):
         lines.append("")  # blank separator before each element
-        lines.append(_format_main_data_row(i, point.name, z))
+        lines.append(_format_main_data_row(point.name, row_metadata))
         lines.append(_format_coordinate_row(point.x, point.y))
 
     # Trailing blank lines, mirroring the real sample file's tail.

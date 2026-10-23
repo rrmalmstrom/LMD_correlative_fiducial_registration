@@ -437,6 +437,78 @@ of the above. NEXT: Phase 2, starting with item 2.1 (YAML config module))
       "final" for real LMD use, likely right after or alongside item 2.6/
       2.7 (CLI orchestration) once it's clearer what data (if any) the
       pipeline has access to for these columns.
+- [x] 2.5 SECOND REVISION (2026-10-23) — full real per-row metadata
+      pass-through, per explicit user direction, resolving the "open
+      follow-up" deferred in the FIRST revision entry above. **Design
+      clarified by user**: there is NO remaining tool-invented dummy data
+      anywhere in the output file. Fiducial rows: EVERY column (Type,
+      Color, Thickness, No, Laser function, CutShot, Area, Z, Well,
+      Objective) copied VERBATIM from that same fiducial's own row in the
+      LMD fiducial reference file (matched by identity/order) -- only
+      X,Y (the transformed coordinates, per the first revision's already-
+      established reasoning) and Comment (the name) are not part of this
+      pass-through. Target/ROI rows: every column copied from the LMD
+      fiducial file's FIRST row SPECIFICALLY (positionally first -- user
+      explicitly clarified this means "whichever fiducial is in row 1 of
+      the LMD input file," NOT a name-based lookup for any particular
+      fiducial like "m0"), except Z (the average, as before) and No
+      (user's explicit correction: No continues INCREMENTING past the
+      last fiducial's No, e.g. last fiducial No=51 -> first target
+      No=52, next 53, ... -- NOT a fixed/copied value).
+      **New in parsers.py**: `PalmroboRowMetadata` (NamedTuple: type,
+      color, thickness, no, laser_function, cutshot, area, z, well,
+      objective -- every non-coordinate, non-Comment column);
+      `extract_row_metadata(path) -> list[PalmroboRowMetadata]`
+      (generalizes extract_z_values to the full row; shares the same
+      body-walking/error-handling structure; also validates `No` is
+      numeric, raising a clear ValueError if not); `build_target_metadata_rows(
+      first_fiducial_row, count, average_z, starting_no) ->
+      list[PalmroboRowMetadata]` (returns `count` entries, each
+      `first_fiducial_row._replace(no=starting_no+i, z=average_z)` --
+      trivially simple once PalmroboRowMetadata exists, thanks to
+      NamedTuple's built-in `_replace`). `extract_z_values`/
+      `average_z_values` from the FIRST revision are UNCHANGED and kept
+      as Z-only convenience functions (not removed) -- extract_row_metadata
+      is a true superset/generalization, not a replacement. 11 new tests
+      in tests/test_parsers.py (29 total in that file now).
+      **writer.py's `write_palmrobo` signature CHANGED AGAIN** (second
+      breaking change) from `write_palmrobo(points, z_values, path,
+      encoding="utf-8")` to `write_palmrobo(points, metadata, path,
+      encoding="utf-8")` -- `metadata: list[PalmroboRowMetadata]` is now
+      the required parallel argument (same length-mismatch-raises-
+      ValueError behavior as before, just generalized from a bare
+      `z: float` to a full `PalmroboRowMetadata`). `_format_main_data_row`
+      rewritten to pull every column from the given PalmroboRowMetadata
+      instead of module-level `_DUMMY_*` constants (which were DELETED
+      entirely -- no dummy constants remain anywhere in writer.py).
+      `_format_z`/`_format_coordinate` (the numeric-formatting helpers
+      from the FIRST revision) are UNCHANGED, still applied to
+      `metadata.z` and the point's x/y respectively.
+      Updated `tests/test_writer.py` throughout (rewritten in multiple
+      targeted apply_diff passes after write_to_file repeatedly failed on
+      this larger file -- see the session's tool-use history; this is a
+      process note, not a design note): `_sample_z_values()` replaced
+      with `_sample_metadata()` returning 4 full PalmroboRowMetadata
+      entries (2 "fiducial-like" verbatim entries + 2 "target-like"
+      entries built via `_replace`); every test updated to pass/assert
+      full metadata instead of a bare z value; the real-sample-file
+      structural-comparison test now compares EVERY metadata field (not
+      just Z) using the real file's own `extract_row_metadata` output;
+      the end-to-end design test rewritten to use the REAL
+      `extract_row_metadata`/`build_target_metadata_rows` functions
+      directly (not hand-built lists), confirming fiducial rows pass
+      through verbatim and target rows copy the first fiducial's row
+      verbatim except Z/No, with No correctly continuing to increment
+      (52, 53, ... past last_fiducial_no=51 in the real sample's case).
+      Regenerated `examples/example_writer_output.txt` one more time
+      (now showing ROI rows with No=52..55 continuing from fiducial
+      m4's No=51, and Objective correctly matching m0's real
+      "63x - LD Plan-Neofluar 63x/0.75 Korr M27" instead of the old dummy
+      "40x..." placeholder) and visually confirmed correct by the user
+      before committing -- this closes out the Section 2.5 writer design
+      completely; no further open/deferred items remain for this item.
+      Full suite re-verified green after all of the above: 119/119;
+      `black .` reported no changes needed on the final pass.
 - [ ] 2.6 Measured-vs-intended check (correspondence + rigid fit + count-mismatch rescue)
 - [ ] 2.7 CLI entry point (lmd-register)
 - [ ] 2.8 Phase 2 integration tests

@@ -295,6 +295,161 @@ def average_z_values(z_values: list[float]) -> float:
     return sum(z_values) / len(z_values)
 
 
+class PalmroboRowMetadata(NamedTuple):
+    """All non-coordinate, non-Comment columns of a single PALMRobo
+    main-data row (plan Section 2.5, SECOND revision -- see PROGRESS.md
+    for the full design discussion).
+
+    This exists to support the writer's full per-row pass-through design,
+    per explicit user direction: output fiducial rows must carry through
+    EVERY one of these columns verbatim from that same fiducial's row in
+    the LMD fiducial reference file (matched by identity/order) -- only
+    X,Y (handled separately via the fitted transform) and Comment (the
+    name, handled separately via Point.name) are not part of this
+    NamedTuple. Output target/ROI rows copy every field here from the LMD
+    fiducial file's FIRST row specifically (see build_target_metadata_rows
+    below), except `z` (replaced with the average of all fiducial Z
+    values) and `no` (continues incrementing past the last fiducial's).
+
+    Deliberately a SEPARATE type from Point (which stays 2D-only) -- none
+    of this metadata is used by the core 2D affine-fitting/correspondence
+    math in core.py; it is purely a writer/output-format pass-through
+    concern, confined to parsers.py/writer.py.
+    """
+
+    type: str
+    color: str
+    thickness: str
+    no: int
+    laser_function: str
+    cutshot: str
+    area: str
+    z: float
+    well: str
+    objective: str
+
+
+def extract_row_metadata(path: str | Path) -> list[PalmroboRowMetadata]:
+    """Extract ALL non-coordinate, non-Comment columns (Type, Color,
+    Thickness, No, Laser function, CutShot, Area, Z, Well, Objective) from
+    every main-data row of a PALMRobo file, in row order, as a list of
+    PalmroboRowMetadata.
+
+    This is the generalization of extract_z_values to the FULL row,
+    needed to support the writer's complete per-row pass-through design
+    (plan Section 2.5, SECOND revision): output fiducial rows carry
+    through every one of these columns verbatim from the LMD fiducial
+    reference file's matching row.
+
+    Raises FileNotFoundError if the file doesn't exist (propagated as-is).
+    Raises ValueError with a clear message if the file is malformed (no
+    column header row found, a main-data row has too few columns, or `No`
+    or `Z` are non-numeric) or truncated -- mirrors parse_palmrobo's/
+    extract_z_values's error-handling exactly, since all three functions
+    walk the same body structure.
+    """
+    text = _read_text_with_encoding_fallback(path)
+    lines = text.split("\n")
+    lines = [line[:-1] if line.endswith("\r") else line for line in lines]
+
+    header_row_index = None
+    for i, line in enumerate(lines):
+        if line.startswith("Type\t"):
+            header_row_index = i
+            break
+
+    if header_row_index is None:
+        raise ValueError(
+            f"PALMRobo file '{path}' does not contain the expected column "
+            "header row (a line starting with 'Type\\t'). This file may "
+            "not be in the PALMRobo format, or the header block is "
+            "malformed."
+        )
+
+    body_lines = lines[header_row_index + 1 :]
+
+    rows: list[PalmroboRowMetadata] = []
+    i = 0
+    n = len(body_lines)
+    while i < n:
+        line = body_lines[i]
+        if line.strip() == "":
+            i += 1
+            continue
+
+        fields = line.split("\t")
+        if len(fields) <= _COMMENT_COLUMN_INDEX:
+            raise ValueError(
+                f"PALMRobo file '{path}': main-data line {header_row_index + i + 2} "
+                f"has only {len(fields)} tab-separated field(s), but at "
+                f"least {_COMMENT_COLUMN_INDEX + 1} are required to reach "
+                f"the Comment column. Line contents: {line!r}"
+            )
+
+        try:
+            no = int(fields[3])
+        except ValueError as exc:
+            raise ValueError(
+                f"PALMRobo file '{path}': main-data line "
+                f"{header_row_index + i + 2} has a non-numeric No value: "
+                f"{fields[3]!r}"
+            ) from exc
+
+        try:
+            z = float(fields[_Z_COLUMN_INDEX])
+        except ValueError as exc:
+            raise ValueError(
+                f"PALMRobo file '{path}': main-data line "
+                f"{header_row_index + i + 2} has a non-numeric Z value: "
+                f"{fields[_Z_COLUMN_INDEX]!r}"
+            ) from exc
+
+        rows.append(
+            PalmroboRowMetadata(
+                type=fields[0],
+                color=fields[1],
+                thickness=fields[2],
+                no=no,
+                laser_function=fields[4],
+                cutshot=fields[5],
+                area=fields[6],
+                z=z,
+                well=fields[8],
+                objective=fields[9],
+            )
+        )
+        i += 2  # skip the following coordinate line
+
+    return rows
+
+
+def build_target_metadata_rows(
+    first_fiducial_row: PalmroboRowMetadata,
+    count: int,
+    average_z: float,
+    starting_no: int,
+) -> list[PalmroboRowMetadata]:
+    """Build `count` PalmroboRowMetadata entries for target/ROI output
+    rows, per the user's explicit design (plan Section 2.5, SECOND
+    revision): every field is copied verbatim from `first_fiducial_row`
+    (the LMD fiducial file's FIRST row, positionally -- not matched by
+    name) EXCEPT:
+      - `z`: replaced with `average_z` on every entry (the average of all
+        LMD fiducial Z values -- no non-LMD instrument provides real
+        per-target Z data).
+      - `no`: continues incrementing from `starting_no` (typically the
+        last fiducial's `no` + 1), one higher per entry.
+
+    `name` and the X,Y coordinates are NOT part of PalmroboRowMetadata --
+    those come from the other-instrument file's Point.name and the fitted
+    transform, respectively, handled separately by the writer's caller.
+    """
+    return [
+        first_fiducial_row._replace(no=starting_no + i, z=average_z)
+        for i in range(count)
+    ]
+
+
 # ---------------------------------------------------------------------------
 # 2.4 Generic CSV instrument parser (template)
 # ---------------------------------------------------------------------------
