@@ -5,9 +5,19 @@
 # They must be tuned against real instrument repeatability data before
 # relying on this tool for actual dissections.
 #
+# --config is a REQUIRED CLI argument -- there is no built-in default
+# config baked into the tool. This file is a COPY-AND-EDIT STARTING
+# TEMPLATE, not a runtime fallback: copy it, review every value, and pass
+# your copy's path via --config. It is never read automatically by any
+# code path.
+#
 # "defaults" apply to every instrument unless overridden in that
-# instrument's block under "instruments". CLI flags (where available)
-# take precedence over both.
+# instrument's block under "instruments". EVERY instrument_type the tool
+# will be run against MUST have its own explicit block under
+# "instruments" below (an empty block, e.g. "some_instrument: {}", is a
+# valid, deliberate way to say "just use defaults for this one" -- but an
+# instrument_type with NO block at all is a configuration error and will
+# be rejected). CLI flags (where available) take precedence over both.
 
 defaults:
   # Residual RMS threshold (LMD units, e.g. micrometers). Needs real
@@ -41,7 +51,7 @@ defaults:
   expected_flip: false
 
   # Degeneracy/collinearity check: max acceptable condition number.
-  max_condition_number: 1.0e6
+  max_condition_number: 1.0e+6
 
   # Measured-vs-intended check (Section 2.6): max acceptable residual of
   # the best-fit rotation+translation (no reflection) alignment, AFTER

@@ -2,6 +2,22 @@
 structure, per-instrument override merging, and CLI-override precedence.
 
 See plans/LMD_fiducial_matching_development_plan.md Section 2.1.
+
+DESIGN NOTE (post-implementation correction -- see PROGRESS.md for the
+full discussion): this module originally allowed `load_config(path=None)`
+to silently return a built-in default config, and allowed
+`resolve_instrument_config` to silently fall back to shared `defaults` for
+any `instrument_type` lacking its own explicit block under `instruments:`.
+Both were found to violate the project's own "fail loudly, never
+silently" philosophy (plan Section 2.4): an operator omitting --config, or
+using an instrument_type nobody has explicitly configured yet, would get
+a fully-functional run using thresholds they never saw or approved. There
+are now NO built-in defaults anywhere in this module -- `load_config`
+requires an explicit path, and `resolve_instrument_config` requires every
+instrument_type it's asked about to have its own explicit block (even an
+empty `{}` block is fine -- that's a deliberate, visible opt-in to "just
+use defaults for this one," which is different from the instrument never
+having been mentioned in the config file at all).
 """
 
 from __future__ import annotations
@@ -11,78 +27,28 @@ from typing import Any
 
 import yaml
 
-# ---------------------------------------------------------------------------
-# Built-in defaults
-# ---------------------------------------------------------------------------
-#
-# Mirrors config/qc_thresholds.example.yaml exactly -- used when the CLI is
-# invoked without an explicit --config path (plan Section 2.1: "loading
-# built-in defaults when no path given"). Keeping this in sync with the
-# example YAML file is a documentation/maintenance convention, not an
-# enforced invariant; the example file exists primarily as a documented,
-# human-editable starting point for operators, while this in-code copy is
-# the tool's own zero-setup fallback.
 
-_BUILTIN_DEFAULTS: dict[str, Any] = {
-    "residual_rms_threshold": 1.0,
-    "tolerance_fraction": 1.0,
-    "scale_range": [0.001, 1000.0],
-    "rotation_range": [-180.0, 180.0],
-    "shear_range": [-45.0, 45.0],
-    "margin_fraction": 0.5,
-    "bounds_expansion_factor": 1.25,
-    "expected_flip": False,
-    "max_condition_number": 1.0e6,
-    "rigid_residual_threshold": 1.0,
-}
+def load_config(path: str | Path) -> dict[str, Any]:
+    """Load the QC threshold configuration from the YAML file at `path`.
 
-_BUILTIN_INSTRUMENTS: dict[str, dict[str, Any]] = {
-    "palmrobo": {"expected_flip": False},
-    "generic_csv": {"expected_flip": False},
-}
+    `path` is REQUIRED -- there is no built-in default config and no
+    "omit path to use defaults" call path (see module docstring for why).
+    Every run must point at an explicit, operator-reviewed YAML file.
 
-
-def _builtin_config() -> dict[str, Any]:
-    """Return a fresh copy of the built-in default config (no file I/O).
-
-    Returns a deep-enough copy (new dicts/lists at every level actually
-    mutated elsewhere) so callers can never accidentally mutate the
-    module-level constants above.
-    """
-    return {
-        "defaults": {
-            k: (list(v) if isinstance(v, list) else v)
-            for k, v in _BUILTIN_DEFAULTS.items()
-        },
-        "instruments": {
-            name: dict(block) for name, block in _BUILTIN_INSTRUMENTS.items()
-        },
-    }
-
-
-def load_config(path: str | Path | None = None) -> dict[str, Any]:
-    """Load the QC threshold configuration.
-
-    If `path` is None, returns the tool's built-in default config (same
-    structure/values as config/qc_thresholds.example.yaml) without reading
-    any file from disk -- supports zero-setup usage.
-
-    If `path` is given, loads and parses that YAML file. It must be a
-    mapping with (at minimum) a top-level 'defaults' key; a missing
-    'defaults' key raises a clear ValueError rather than letting a later
-    KeyError surface confusingly deep in resolve_instrument_config. A
-    missing 'instruments' key is tolerated and treated as an empty dict
-    (an operator may not have onboarded any instrument-specific overrides
-    yet).
+    The file must be a mapping with (at minimum) a top-level 'defaults'
+    key; a missing 'defaults' key raises a clear ValueError rather than
+    letting a later KeyError surface confusingly deep in
+    resolve_instrument_config. A missing 'instruments' key is tolerated
+    and treated as an empty dict (though resolve_instrument_config will
+    then raise for ANY instrument_type, since none can have a block in an
+    empty/missing 'instruments' section -- this is intentional, not a
+    silent pass-through).
 
     Raises FileNotFoundError (the standard, already-clear built-in
     exception) if `path` does not exist -- not swallowed/wrapped, since
     Python's own message ("No such file or directory: ...") is already
     specific and actionable.
     """
-    if path is None:
-        return _builtin_config()
-
     path = Path(path)
     with open(path) as f:
         data = yaml.safe_load(f)
@@ -105,24 +71,38 @@ def resolve_instrument_config(
 ) -> dict[str, Any]:
     """Resolve the effective settings for `instrument_type` by merging, in
     increasing precedence: config['defaults'] -> that instrument's block
-    in config['instruments'] (if any) -> cli_overrides (if any).
+    in config['instruments'] -> cli_overrides (if any).
 
     Plan Section 2.1: "Values are further overridable via CLI flags (CLI
     value takes precedence over instrument config value takes precedence
     over defaults)."
 
-    If `instrument_type` has no block under config['instruments'], the
-    defaults are used unchanged for that instrument (does not raise --
-    supports onboarding a brand-new instrument before its config block has
-    been written, per Section 1.2.2's onboarding checklist).
+    `instrument_type` MUST have its own explicit block under
+    config['instruments'] -- raises ValueError (naming the missing
+    instrument_type and listing which instruments ARE configured) if it
+    does not. There is no silent "defaults-only" fallback for an
+    unconfigured instrument: every instrument_type the tool will be run
+    against must be a deliberate, visible entry in the config file (even
+    an empty `{}` block is a valid, intentional way to say "just use
+    defaults for this one" -- that is different from the instrument never
+    being mentioned at all, which is treated as a configuration error).
 
     Pure function: never mutates `config` or `cli_overrides`. Returns a
     new dict.
     """
-    resolved: dict[str, Any] = dict(config.get("defaults", {}))
+    instruments = config.get("instruments", {})
+    if instrument_type not in instruments:
+        configured = ", ".join(sorted(instruments.keys())) or "(none)"
+        raise ValueError(
+            f"No config block found for instrument_type '{instrument_type}' "
+            f"under 'instruments:'. Every instrument type must have an "
+            "explicit block in the config file (it may be empty, `{}`, to "
+            "deliberately use only the defaults). Currently configured "
+            f"instrument(s): {configured}."
+        )
 
-    instrument_block = config.get("instruments", {}).get(instrument_type, {})
-    resolved.update(instrument_block)
+    resolved: dict[str, Any] = dict(config.get("defaults", {}))
+    resolved.update(instruments[instrument_type])
 
     if cli_overrides:
         resolved.update(cli_overrides)

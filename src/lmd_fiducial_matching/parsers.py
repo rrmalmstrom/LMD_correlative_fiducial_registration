@@ -8,3 +8,359 @@ with auto-detect verification.
 
 See plans/LMD_fiducial_matching_development_plan.md Sections 1.2.2, 2.2-2.4.
 """
+
+from __future__ import annotations
+
+import csv
+import logging
+from pathlib import Path
+from typing import Callable, NamedTuple
+
+from lmd_fiducial_matching.core import Point
+
+logger = logging.getLogger(__name__)
+
+# ---------------------------------------------------------------------------
+# 2.3 PALMRobo parser
+# ---------------------------------------------------------------------------
+#
+# Format spec (plan Section 1.5, the CORRECTED/authoritative sample --
+# simplifed_PALM_import:export_format.txt):
+#   - Tab-separated (\t), not comma/semicolon.
+#   - Header block (lines 1-7): literal "PALMRobo Elements", a "Version:"
+#     line, a "Date, Time :" line, a blank line, "MICROMETER", an
+#     "Elements :" line, a blank line.
+#   - One column-header row (tab-separated).
+#   - Each element is exactly two physical lines, elements separated by a
+#     blank line:
+#       1. main data row: Type, Color, Thickness, No, Laser function,
+#          CutShot, Area, Z, Well, Objective, Comment (= the name), then a
+#          trailing empty Coordinates column.
+#       2. coordinate row: "." + tab + "x,y" (comma-separated floats).
+#   - No footer.
+
+_PALMROBO_FIRST_LINE = "PALMRobo Elements"
+_COMMENT_COLUMN_INDEX = 10  # 0-indexed: Type,Color,Thickness,No,Laser
+# function,CutShot,Area,Z,Well,Objective,Comment -> Comment is the 11th
+# column, index 10.
+
+
+def _read_text_with_encoding_fallback(path: str | Path) -> str:
+    """Read a text file attempting UTF-8 first, falling back to cp1252 on
+    UnicodeDecodeError.
+
+    Plan Section 2.5: the real PALMRobo export's encoding is not yet
+    confirmed; this is a documented placeholder-safe default, not a final
+    answer (see plan Section 5, item 4).
+
+    FileNotFoundError propagates as-is (already clear/specific).
+    """
+    path = Path(path)
+    raw = path.read_bytes()
+    try:
+        return raw.decode("utf-8")
+    except UnicodeDecodeError:
+        return raw.decode("cp1252")
+
+
+def parse_palmrobo(path: str | Path) -> list[Point]:
+    """Parse a PALMRobo import/export file into a list of Point, following
+    the corrected format spec exactly (plan Section 1.5 / item 2.3).
+
+    Name extraction: Point.name = the Comment field (11th column,
+    0-indexed 10) of an element's main data row.
+    Coordinate extraction: Point.x, Point.y = the two comma-separated
+    floats on the following "."-prefixed line.
+
+    `is_fiducial` is always set to True here -- this parser has no
+    knowledge of which rows are fiducials vs. targets; that split is a
+    positional decision made later by core.split_fiducials_and_targets,
+    using the LMD reference file's own fiducial count. Every Point
+    returned by this function is provisionally fiducial-flagged, mirroring
+    its potential dual use (this same parser is also used -- always
+    directly, never via the instrument registry -- for the LMD reference
+    file and the optional intended/etched file, where every row genuinely
+    IS a fiducial; plan Section 1.1's provenance note).
+
+    Raises FileNotFoundError if the file doesn't exist (propagated as-is).
+    Raises ValueError with a clear message if the file is malformed/
+    truncated (e.g. a main-data line with no matching coordinate line).
+    """
+    text = _read_text_with_encoding_fallback(path)
+    lines = text.split("\n")
+    # Strip a single trailing \r from each line (tolerate CRLF files)
+    # without otherwise altering whitespace that's part of the format
+    # (e.g. the trailing tab after Coordinates on main-data lines).
+    lines = [line[:-1] if line.endswith("\r") else line for line in lines]
+
+    # Find the column-header row (the line starting with "Type\t") to
+    # locate where the header block ends and element data begins, rather
+    # than assuming a fixed line count -- slightly more robust to minor
+    # header variations while still requiring the documented structure.
+    header_row_index = None
+    for i, line in enumerate(lines):
+        if line.startswith("Type\t"):
+            header_row_index = i
+            break
+
+    if header_row_index is None:
+        raise ValueError(
+            f"PALMRobo file '{path}' does not contain the expected column "
+            "header row (a line starting with 'Type\\t'). This file may "
+            "not be in the PALMRobo format, or the header block is "
+            "malformed."
+        )
+
+    body_lines = lines[header_row_index + 1 :]
+
+    points: list[Point] = []
+    i = 0
+    n = len(body_lines)
+    while i < n:
+        line = body_lines[i]
+        if line.strip() == "":
+            i += 1
+            continue
+
+        # This is a main-data line. The next non-consumed line MUST be its
+        # coordinate line -- the format has no other valid content between
+        # a main-data line and its coordinate line.
+        fields = line.split("\t")
+        if len(fields) <= _COMMENT_COLUMN_INDEX:
+            raise ValueError(
+                f"PALMRobo file '{path}': main-data line {header_row_index + i + 2} "
+                f"has only {len(fields)} tab-separated field(s), but at "
+                f"least {_COMMENT_COLUMN_INDEX + 1} are required to reach "
+                f"the Comment (name) column. Line contents: {line!r}"
+            )
+        name = fields[_COMMENT_COLUMN_INDEX]
+
+        if i + 1 >= n:
+            raise ValueError(
+                f"PALMRobo file '{path}' is truncated/incomplete: "
+                f"main-data line {header_row_index + i + 2} (element "
+                f"'{name}') has no following coordinate line -- the file "
+                "ends immediately after it."
+            )
+
+        coord_line = body_lines[i + 1]
+        if not coord_line.startswith(".\t"):
+            raise ValueError(
+                f"PALMRobo file '{path}' is truncated/incomplete: expected "
+                f"a coordinate line ('.\\t<x>,<y>') immediately after "
+                f"main-data line {header_row_index + i + 2} (element "
+                f"'{name}'), but found: {coord_line!r}"
+            )
+
+        coord_fields = coord_line.split("\t")
+        if len(coord_fields) < 2 or "," not in coord_fields[1]:
+            raise ValueError(
+                f"PALMRobo file '{path}': coordinate line "
+                f"{header_row_index + i + 3} for element '{name}' is "
+                f"malformed -- expected '.\\t<x>,<y>', got: {coord_line!r}"
+            )
+
+        x_str, y_str = coord_fields[1].split(",", 1)
+        try:
+            x, y = float(x_str), float(y_str)
+        except ValueError as exc:
+            raise ValueError(
+                f"PALMRobo file '{path}': coordinate line "
+                f"{header_row_index + i + 3} for element '{name}' has "
+                f"non-numeric coordinate(s): {coord_fields[1]!r}"
+            ) from exc
+
+        points.append(Point(name=name, x=x, y=y, is_fiducial=True))
+        i += 2
+
+    return points
+
+
+def detect_palmrobo(path: str | Path) -> bool:
+    """Sniff whether `path` looks like a PALMRobo file: its first line is
+    the literal string "PALMRobo Elements" (plan Section 2.2).
+
+    Never raises on a malformed/empty/unreadable-as-text file -- a
+    detector's job is a best-effort sniff, not a strict parse; returns
+    False in all such cases.
+    """
+    try:
+        text = _read_text_with_encoding_fallback(path)
+    except (FileNotFoundError, OSError, UnicodeDecodeError):
+        return False
+
+    first_line = text.split("\n", 1)[0].rstrip("\r")
+    return first_line == _PALMROBO_FIRST_LINE
+
+
+# ---------------------------------------------------------------------------
+# 2.4 Generic CSV instrument parser (template)
+# ---------------------------------------------------------------------------
+#
+# Template for onboarding a new instrument (plan Section 1.2.2's three-part
+# checklist): a plain "name,x,y" header CSV, with no instrument-specific
+# quirks. When writing a new real-instrument parser, copy this function and
+# adapt the column layout/delimiter/encoding to that instrument's actual
+# export format.
+
+_GENERIC_CSV_EXPECTED_HEADER = ["name", "x", "y"]
+
+
+def parse_generic_csv(path: str | Path) -> list[Point]:
+    """Parse a plain `name,x,y` header CSV into a list of Point (plan
+    Section 2.4). This is the TEMPLATE to copy/adapt when onboarding a new
+    instrument -- see the three-part onboarding checklist in plan Section
+    1.2.2: (1) write a parser + detector like this one, (2) add an
+    `instruments:` block to the YAML config, (3) build a real-example-file
+    fixture once available.
+
+    `is_fiducial` is always set to True (see parse_palmrobo's docstring
+    for why -- the fiducial/target split is a positional decision made
+    later, not something any parser determines).
+
+    Raises FileNotFoundError if the file doesn't exist (propagated as-is).
+    """
+    path = Path(path)
+    with open(path, newline="") as f:
+        reader = csv.DictReader(f)
+        points = [
+            Point(
+                name=row["name"],
+                x=float(row["x"]),
+                y=float(row["y"]),
+                is_fiducial=True,
+            )
+            for row in reader
+        ]
+    return points
+
+
+def detect_generic_csv(path: str | Path) -> bool:
+    """Sniff whether `path` looks like a generic `name,x,y` CSV: its header
+    row (first line, comma-split, case-insensitive, whitespace-trimmed)
+    matches exactly ["name", "x", "y"] (plan Section 2.2).
+
+    Never raises on a malformed/empty/unreadable file -- returns False.
+    """
+    try:
+        with open(path, newline="") as f:
+            first_line = f.readline()
+    except (FileNotFoundError, OSError, UnicodeDecodeError):
+        return False
+
+    header = [field.strip().lower() for field in first_line.strip().split(",")]
+    return header == _GENERIC_CSV_EXPECTED_HEADER
+
+
+# ---------------------------------------------------------------------------
+# 2.2 Instrument registry + select_parser()
+# ---------------------------------------------------------------------------
+
+
+class InstrumentSpec(NamedTuple):
+    """A registered instrument format: its parser and detector functions
+    (plan Section 1.2.2 / item 2.2).
+
+    `parser_fn(path) -> list[Point]` converts a file in this instrument's
+    native format into Points. `detect_fn(path) -> bool` sniffs whether a
+    given file's content/header matches this format, used by
+    select_parser's auto-detect verification safety net -- never for
+    primary dispatch (the operator's explicit --instrument-type flag
+    always drives that).
+    """
+
+    parser_fn: Callable[[str | Path], list[Point]]
+    detect_fn: Callable[[str | Path], bool]
+
+
+INSTRUMENT_REGISTRY: dict[str, InstrumentSpec] = {
+    "palmrobo": InstrumentSpec(parser_fn=parse_palmrobo, detect_fn=detect_palmrobo),
+    "generic_csv": InstrumentSpec(
+        parser_fn=parse_generic_csv, detect_fn=detect_generic_csv
+    ),
+}
+
+
+def select_parser(
+    instrument_type: str,
+    path: str | Path,
+    registry: dict[str, InstrumentSpec] | None = None,
+) -> list[Point]:
+    """Dispatch to the registered parser for `instrument_type` and parse
+    `path`, with an auto-detect verification safety net (plan Section
+    1.2.2 / item 2.2).
+
+    `registry` defaults to the module-level INSTRUMENT_REGISTRY; an
+    explicit registry can be injected for testing the dispatch/warning
+    logic in isolation (see tests/test_parsers.py).
+
+    Dispatch:
+      - If `instrument_type` is not a key in `registry`, raises ValueError
+        immediately, listing the unrecognized value and all currently
+        registered valid options -- never a generic KeyError.
+      - Otherwise, looks up the InstrumentSpec and calls its parser_fn on
+        `path`.
+
+    Auto-detect verification (runs AFTER successful parsing, as a
+    non-blocking safety net -- the operator's explicit flag always wins):
+      - Every registered detector (including instrument_type's own) is
+        run against `path`.
+      - If exactly one *other* detector matches (and instrument_type's own
+        does not), logs a loud warning naming both the specified type and
+        the type that actually matched.
+      - Else if NO detector matches at all (including instrument_type's
+        own), logs a softer warning that the file doesn't clearly match
+        any known registered format.
+      - Else (instrument_type's own detector matches, regardless of what
+        any other detector says), proceeds silently -- no warning.
+
+    This never blocks or raises based on detector results -- only the
+    unrecognized-instrument_type case raises.
+    """
+    if registry is None:
+        registry = INSTRUMENT_REGISTRY
+
+    if instrument_type not in registry:
+        valid_options = ", ".join(sorted(registry.keys()))
+        raise ValueError(
+            f"Unknown instrument type: '{instrument_type}'. Valid options: "
+            f"{valid_options}"
+        )
+
+    spec = registry[instrument_type]
+    points = spec.parser_fn(path)
+
+    own_detector_matches = spec.detect_fn(path)
+    other_matches = [
+        name
+        for name, other_spec in registry.items()
+        if name != instrument_type and other_spec.detect_fn(path)
+    ]
+
+    if not own_detector_matches and len(other_matches) == 1:
+        logger.warning(
+            "File '%s' was parsed as instrument type '%s', but its content "
+            "looks like it actually matches type '%s' instead. Double-"
+            "check --instrument-type is correct for this file.",
+            path,
+            instrument_type,
+            other_matches[0],
+        )
+    elif not own_detector_matches and not other_matches:
+        logger.warning(
+            "File '%s' was parsed as instrument type '%s', but it doesn't "
+            "clearly match any known registered format (including '%s' "
+            "itself). Proceeding anyway since --instrument-type was "
+            "explicitly specified, but double-check this is really a "
+            "'%s'-format file.",
+            path,
+            instrument_type,
+            instrument_type,
+            instrument_type,
+        )
+    # else: own detector matches (regardless of other_matches), or own
+    # detector doesn't match but more than one other also matches (an
+    # inherently ambiguous sniffing result not worth a specific warning
+    # message) -- proceed silently in both cases.
+
+    return points

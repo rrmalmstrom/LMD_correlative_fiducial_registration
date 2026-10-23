@@ -1,16 +1,26 @@
-"""Tests for config.py (plan Section 4.3, item 2.1 -- YAML config module).
+"""Tests for config.py (plan Section 4.3, item 2.1 -- YAML config module,
+REVISED to remove built-in defaults and silent fallbacks -- see PROGRESS.md
+and the plan Section 2.1 design-correction note for the full discussion).
 
-Covers: loading a custom YAML file, falling back to built-in defaults when
-no path is given, per-instrument override merging (instrument-specific
-keys override defaults, unspecified keys fall back to defaults), and
-CLI-override precedence (CLI > instrument config > defaults).
+Covers: loading a custom YAML file (required path, no built-in-defaults
+call path), per-instrument override merging (instrument-specific keys
+override defaults, unspecified keys fall back to defaults WITHIN a
+configured instrument's block), the hard requirement that every
+instrument_type have its own explicit config block (no silent fallback),
+and CLI-override precedence (CLI > instrument > defaults).
 """
 
 from __future__ import annotations
 
+import inspect
+from pathlib import Path
+
 import pytest
 
 from lmd_fiducial_matching.config import load_config, resolve_instrument_config
+
+REPO_ROOT = Path(__file__).parent.parent
+EXAMPLE_CONFIG_PATH = REPO_ROOT / "config" / "qc_thresholds.example.yaml"
 
 # ---------------------------------------------------------------------------
 # load_config
@@ -44,32 +54,16 @@ instruments:
     assert config["instruments"]["generic_csv"]["residual_rms_threshold"] == 3.0
 
 
-def test_load_config_returns_builtin_defaults_when_no_path_given():
-    """load_config() with no path returns a built-in default config
-    containing the full set of documented placeholder thresholds (plan
-    Section 2.1), without reading any file from disk.
+def test_load_config_path_is_a_required_argument():
+    """load_config has no built-in default config and no "omit path to
+    use defaults" call path -- `path` is a required positional argument.
+    Verified directly via the function's signature rather than by
+    catching a TypeError from a call, to assert the API shape itself
+    (not just one particular misuse of it).
     """
-    config = load_config()
-
-    assert "defaults" in config
-    assert "instruments" in config
-
-    expected_default_keys = {
-        "residual_rms_threshold",
-        "tolerance_fraction",
-        "scale_range",
-        "rotation_range",
-        "shear_range",
-        "margin_fraction",
-        "bounds_expansion_factor",
-        "expected_flip",
-        "max_condition_number",
-        "rigid_residual_threshold",
-    }
-    assert expected_default_keys.issubset(config["defaults"].keys())
-
-    assert "palmrobo" in config["instruments"]
-    assert "generic_csv" in config["instruments"]
+    sig = inspect.signature(load_config)
+    path_param = sig.parameters["path"]
+    assert path_param.default is inspect.Parameter.empty
 
 
 def test_load_config_raises_clear_error_on_missing_defaults_key(tmp_path):
@@ -122,10 +116,13 @@ def test_resolve_instrument_config_merges_instrument_override_with_defaults():
     assert resolved["margin_fraction"] == 0.5  # inherited
 
 
-def test_resolve_instrument_config_unknown_instrument_falls_back_to_defaults_only():
-    """An instrument_type with no block in config['instruments'] resolves
-    to the defaults unchanged, rather than raising -- supports onboarding
-    a brand-new instrument before its config block has been written.
+def test_resolve_instrument_config_raises_for_unconfigured_instrument_type():
+    """An instrument_type with no block in config['instruments'] raises a
+    clear ValueError naming the missing type and listing which instruments
+    ARE configured -- NOT a silent fallback to defaults-only (plan Section
+    2.1 design-correction: every instrument_type must have an explicit,
+    visible config block; unconfigured instruments are a configuration
+    error, not a supported "just use defaults" path).
     """
     config = {
         "defaults": {
@@ -137,7 +134,32 @@ def test_resolve_instrument_config_unknown_instrument_falls_back_to_defaults_onl
         },
     }
 
-    resolved = resolve_instrument_config(config, "brand_new_instrument")
+    with pytest.raises(ValueError) as exc_info:
+        resolve_instrument_config(config, "brand_new_instrument")
+
+    message = str(exc_info.value)
+    assert "brand_new_instrument" in message
+    assert "palmrobo" in message
+
+
+def test_resolve_instrument_config_empty_instrument_block_is_a_valid_explicit_opt_in():
+    """An instrument_type WITH an explicit (even empty) block under
+    'instruments:' is valid and resolves to defaults unchanged -- this is
+    different from the instrument being absent entirely. An empty `{}`
+    block is a deliberate, visible opt-in to "just use defaults for this
+    one," not a silent fallback.
+    """
+    config = {
+        "defaults": {
+            "residual_rms_threshold": 1.0,
+            "expected_flip": False,
+        },
+        "instruments": {
+            "new_instrument": {},
+        },
+    }
+
+    resolved = resolve_instrument_config(config, "new_instrument")
 
     assert resolved == {
         "residual_rms_threshold": 1.0,
@@ -181,7 +203,7 @@ def test_resolve_instrument_config_cli_override_only_affects_specified_keys():
             "residual_rms_threshold": 1.0,
             "margin_fraction": 0.5,
         },
-        "instruments": {},
+        "instruments": {"palmrobo": {}},
     }
 
     resolved = resolve_instrument_config(
@@ -212,3 +234,64 @@ def test_resolve_instrument_config_does_not_mutate_input_config():
     )
 
     assert config == original
+
+
+# ---------------------------------------------------------------------------
+# Real example config file (config/qc_thresholds.example.yaml) regression
+# ---------------------------------------------------------------------------
+
+
+def test_example_config_file_loads_with_correct_numeric_types():
+    """Regression test: load the REAL shipped example config file and
+    confirm every documented default value parses as the correct Python
+    type (int/float), not accidentally as a string.
+
+    This catches a real bug found during manual verification: YAML's
+    float grammar requires an EXPLICIT SIGN on the exponent for scientific
+    notation to be recognized as a float (`1.0e+6` parses as 1000000.0,
+    but the unsigned `1.0e6` silently parses as the STRING '1.0e6'
+    instead) -- a config value expected to be a threshold number would
+    then silently become an unusable string with no error raised
+    anywhere, exactly the kind of silent failure this project's "fail
+    loudly" philosophy exists to prevent. All numeric-looking keys are
+    checked here so this class of mistake can't reappear unnoticed if the
+    example file is edited later.
+    """
+    config = load_config(EXAMPLE_CONFIG_PATH)
+    defaults = config["defaults"]
+
+    numeric_keys = [
+        "residual_rms_threshold",
+        "tolerance_fraction",
+        "margin_fraction",
+        "bounds_expansion_factor",
+        "max_condition_number",
+        "rigid_residual_threshold",
+    ]
+    for key in numeric_keys:
+        assert isinstance(
+            defaults[key], (int, float)
+        ), f"defaults['{key}'] = {defaults[key]!r} is not numeric (type {type(defaults[key])})"
+
+    for key in ["scale_range", "rotation_range", "shear_range"]:
+        assert isinstance(defaults[key], list)
+        assert len(defaults[key]) == 2
+        for v in defaults[key]:
+            assert isinstance(
+                v, (int, float)
+            ), f"defaults['{key}'] contains a non-numeric value: {v!r}"
+
+    assert isinstance(defaults["expected_flip"], bool)
+
+
+def test_example_config_file_has_explicit_blocks_for_shipped_instruments():
+    """The example config must itself be compatible with the new
+    required-explicit-instrument-block design: resolve_instrument_config
+    must succeed (not raise) for both instrument types this tool ships
+    parsers for ('palmrobo', 'generic_csv').
+    """
+    config = load_config(EXAMPLE_CONFIG_PATH)
+
+    for instrument_type in ["palmrobo", "generic_csv"]:
+        resolved = resolve_instrument_config(config, instrument_type)
+        assert isinstance(resolved["expected_flip"], bool)

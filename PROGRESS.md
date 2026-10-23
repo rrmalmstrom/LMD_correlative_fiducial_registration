@@ -47,12 +47,25 @@ and fixed; and an unfounded "real instrument noise" claim in the plan
 document itself was found and corrected. Read these Notes before touching
 `core.py` further -- they explain WHY several things look the way they do.)
 
-**PHASE 2: IN PROGRESS.** Item 2.1 (YAML config module, config.py) is
-DONE — 9/9 tests passing in tests/test_config.py, full suite 69/69 green.
-**NEXT: item 2.2** (instrument registry, in parsers.py — still a trivial
-stub, confirmed by direct inspection). Proceed in order through items
-2.2-2.9, same TDD pattern (write failing test first, then implement).
-Key things to remember from the plan for the rest of Phase 2:
+**PHASE 2: IN PROGRESS.** Items 2.1 (config.py), 2.3+2.4+2.2 (parsers.py)
+are DONE — full suite 91/91 green. NOTE on sequencing: 2.3 (PALMRobo
+parser) and 2.4 (generic CSV parser) were deliberately built BEFORE 2.2
+(instrument registry), per explicit user direction, even though the plan
+lists 2.2 first -- registry dispatch isn't meaningfully testable without
+real parser/detector functions to dispatch to. **IMPORTANT -- read the
+2026-10-23 Notes entry below before touching config.py or any CLI work
+that uses it**: `load_config`/`resolve_instrument_config` were REVISED
+post-implementation to remove all built-in defaults and silent fallbacks
+-- `--config` is now a REQUIRED CLI arg (no "omit it to get defaults"
+path), and every `instrument_type` used MUST have its own explicit block
+(even an empty `{}`) under the config file's `instruments:` section, or
+`resolve_instrument_config` raises. Keep this same "no silent fallback,
+fail loudly on anything unconfigured" philosophy in mind when building
+the CLI (2.7/2.9) -- `--config` must be parsed as required, not optional.
+**NEXT: item 2.5** (PALMRobo writer, in writer.py — still a trivial stub,
+confirmed by direct inspection). Proceed in order through items 2.5-2.9,
+same TDD pattern (write failing test first, then implement). Key things
+to remember from the plan for the rest of Phase 2:
 - PALMRobo format is tab-delimited, TWO physical lines per element (main
   data row + `.`-prefixed coordinate row `.\t{x},{y}`), name comes from
   the `Comment` column (11th column, 0-indexed 10), NO footer section.
@@ -187,28 +200,131 @@ of the above. NEXT: Phase 2, starting with item 2.1 (YAML config module))
       60/60. This gates Phase 2 per the plan.
 
 ## Phase 2 — Parsers, writer, orchestration
-- [x] 2.1 YAML config module — DONE, tests passing (9/9 in
-      tests/test_config.py). `load_config(path=None) -> dict`: with no
-      path, returns a built-in default config (`_BUILTIN_DEFAULTS` /
-      `_BUILTIN_INSTRUMENTS` module constants, kept in sync with
-      `config/qc_thresholds.example.yaml` by convention, not by loading
-      that file at runtime); with a path, loads+parses YAML, raises a
-      clear ValueError if the required top-level `defaults:` key is
-      missing (not a downstream KeyError), tolerates a missing
-      `instruments:` key (defaults to `{}`), and lets FileNotFoundError
-      propagate as-is for a nonexistent path (already a clear, specific
-      built-in exception -- not wrapped). `resolve_instrument_config(config,
+- [x] 2.1 YAML config module — DONE, tests passing (12/12 in
+      tests/test_config.py). **REVISED post-implementation** to remove
+      built-in defaults and silent fallbacks -- see the dedicated Notes
+      entry below ("2026-10-23 -- removed built-in config defaults...")
+      for the full story; this checklist entry describes the FINAL,
+      corrected design actually shipped. `load_config(path) -> dict`:
+      `path` is a REQUIRED argument (no `None` case, no built-in default
+      config baked into the code) -- every run must point at an explicit,
+      operator-reviewed YAML file. Loads+parses YAML, raises a clear
+      ValueError if the required top-level `defaults:` key is missing
+      (not a downstream KeyError), tolerates a missing `instruments:` key
+      (defaults to `{}`, though that then makes EVERY instrument_type
+      unconfigured -- see below), and lets FileNotFoundError propagate
+      as-is for a nonexistent path (already a clear, specific built-in
+      exception -- not wrapped). `resolve_instrument_config(config,
       instrument_type, cli_overrides=None) -> dict`: merges
-      `defaults` -> `instruments[instrument_type]` (falls back to
-      defaults-only if the instrument has no block, rather than raising --
-      supports onboarding a new instrument before its config block
-      exists) -> `cli_overrides`, in increasing precedence, per Section
-      2.1. Pure function, does not mutate its inputs (verified by a
-      dedicated test). Full suite re-verified green after this addition:
-      69/69.
-- [ ] 2.2 Instrument registry
-- [ ] 2.3 PALMRobo parser (corrected format) + detect_palmrobo()
-- [ ] 2.4 Generic CSV parser template + detect_generic_csv()
+      `defaults` -> `instruments[instrument_type]` -> `cli_overrides`, in
+      increasing precedence, per Section 2.1. **`instrument_type` MUST
+      have its own explicit block under `instruments:`** (even an empty
+      `{}` block counts as a valid, deliberate opt-in) -- raises
+      `ValueError` naming the missing instrument_type and listing which
+      instruments ARE configured if it does not; NO silent fallback to
+      defaults-only for an unconfigured instrument. Pure function, does
+      not mutate its inputs (verified by a dedicated test).
+      `config/qc_thresholds.example.yaml` is now explicitly documented
+      (in its own header comment) as a copy-and-edit STARTING TEMPLATE,
+      never read automatically by any code path. Also fixed a real latent
+      bug found while manually verifying the example file still loads
+      correctly: `max_condition_number: 1.0e6` (no explicit exponent
+      sign) silently parses as the STRING `'1.0e6'` under PyYAML's
+      `safe_load`, not the float 1000000.0 -- YAML's float grammar
+      requires a signed exponent (`1.0e+6`) to be recognized as numeric.
+      Fixed the example file to `1.0e+6` and added a regression test
+      (`test_example_config_file_loads_with_correct_numeric_types`)
+      loading the REAL shipped example file and asserting every
+      numeric-looking default key has a numeric Python type, specifically
+      to prevent this exact silent-stringification bug from reappearing
+      unnoticed if the example file is edited later. Full suite
+      re-verified green after all of the above: 91/91; `black --check`
+      clean.
+- [x] 2.3 PALMRobo parser (corrected format) + detect_palmrobo() — DONE,
+      tests passing (12/12 of the parser-only subset in
+      tests/test_parsers.py). Built BEFORE 2.2 per explicit user direction
+      (plan lists 2.2 first, but registry dispatch is only meaningfully
+      testable once real parser/detector functions exist -- see the note
+      at the top of tests/test_parsers.py). `parse_palmrobo(path) ->
+      list[Point]`: reads text via UTF-8-first/cp1252-fallback
+      (`_read_text_with_encoding_fallback`, Section 2.5), locates the
+      column-header row by scanning for a line starting with "Type\t"
+      (robust to exact header-block line-count assumptions), then walks
+      body lines as repeating (main-data-line, coordinate-line,
+      blank-line) element triples. Name = field at
+      `_COMMENT_COLUMN_INDEX = 10` (0-indexed) of the main-data line.
+      Coordinate line must start with ".\t"; raises a clear ValueError
+      (matching "coordinate|truncat|incomplete") if a main-data line has
+      no following coordinate line (file ends mid-element) or the
+      coordinate line is malformed/non-numeric. `is_fiducial` is always
+      set True by this parser (see its docstring: the fiducial/target
+      split is a positional decision made later by
+      core.split_fiducials_and_targets, not something any parser
+      determines -- this also covers this same parser's dual direct use
+      for the LMD reference file and optional intended/etched file, where
+      every row genuinely is a fiducial). `detect_palmrobo(path) -> bool`:
+      sniffs the literal first line "PALMRobo Elements"; never raises,
+      returns False on any read/decode error. New fixtures added under
+      tests/fixtures/: `palmrobo_fiducials_only.txt` (5 elements, mirrors
+      the real m0-m4 sample exactly), `palmrobo_fiducials_and_targets.txt`
+      (the full 9-element real-sample-like file, fiducials + 4 ROI
+      targets), `palmrobo_truncated.txt` (deliberately cut off mid-element
+      for the truncation-error test). Encoding fallback verified with a
+      real cp1252-only byte (degree sign U+00B0) injected into a
+      comment-free area of the file, confirming the fallback path
+      actually engages (not just silently succeeding because content
+      happened to be plain ASCII either way).
+- [x] 2.4 Generic CSV parser template + detect_generic_csv() — DONE, tests
+      passing (4/4 of the parser-only subset). `parse_generic_csv(path) ->
+      list[Point]`: trivial `csv.DictReader` over a `name,x,y` header CSV;
+      `is_fiducial` always True (same rationale as parse_palmrobo above).
+      `detect_generic_csv(path) -> bool`: sniffs the first line, comma-
+      split + lowercased + whitespace-trimmed, for an exact
+      `["name","x","y"]` match; never raises. New fixtures:
+      `generic_instrument.csv` (7 rows: 5 "fiducial-like" + 2 ROI-like,
+      name/x/y), `generic_instrument_with_extra_column.csv` (4 rows with a
+      4th "notes" column -- used later by 2.2's no-detector-match test,
+      since DictReader tolerates the extra column but detect_generic_csv's
+      exact-header check correctly rejects it).
+- [x] 2.2 Instrument registry — DONE, tests passing (7/7 of the registry-
+      specific subset; 19/19 total in tests/test_parsers.py). Built AFTER
+      2.3/2.4 (see note above). `InstrumentSpec` = NamedTuple(parser_fn,
+      detect_fn). `INSTRUMENT_REGISTRY: dict[str, InstrumentSpec]` with
+      "palmrobo" and "generic_csv" entries wired to the real functions
+      from 2.3/2.4. `select_parser(instrument_type, path, registry=None)
+      -> list[Point]`: `registry` defaults to the module-level
+      INSTRUMENT_REGISTRY but is INJECTABLE -- added specifically so the
+      dispatch/warning LOGIC could be tested in isolation from any real
+      parser's ability to handle mismatched file content (e.g.
+      parse_palmrobo raises outright on a non-PALMRobo file, which would
+      make some mismatch scenarios untestable against the real registry
+      alone). Unknown `instrument_type` raises ValueError immediately
+      listing the bad value and all valid registered options (sorted,
+      comma-joined) -- never a bare KeyError. After successful parsing,
+      runs EVERY registered detector (including instrument_type's own)
+      against `path` for the auto-detect verification safety net (plan
+      Section 1.2.2): own-matches -> silent; own-doesn't-match but exactly
+      one OTHER detector matches -> `logger.warning` naming both types;
+      own-doesn't-match and NO detector matches at all -> a softer
+      `logger.warning`; own-doesn't-match and MULTIPLE others match ->
+      treated as an inherently ambiguous sniff result, silent (not
+      explicitly required by the plan's acceptance criteria, a reasonable
+      judgment call to avoid a confusing "matches 3 other things" message).
+      Tests use Python's `caplog` fixture (pytest's built-in log-capture)
+      to assert on `logger.warning` calls -- NOT the `warnings` module
+      (consistent with core.py's existing choice of plain strings /
+      logging over `warnings.warn`, plan Section 2.4). Most mismatch/
+      no-match tests inject a tiny FAKE registry (two trivial
+      always-True/always-False lambda-based InstrumentSpecs) specifically
+      to isolate select_parser's branching logic from real-parser
+      compatibility; one additional end-to-end test exercises the REAL
+      registry's no-match branch using `generic_instrument_with_extra_column.csv`
+      (fails both real detectors' exact-match checks, but
+      parse_generic_csv's actual DictReader-based parser still succeeds
+      on it since extra CSV columns are harmlessly ignored).
+      Full suite re-verified green after 2.2+2.3+2.4 together: 88/88.
+      `black .` reformatted tests/test_parsers.py (no logic changes);
+      re-verified green again after formatting.
 - [ ] 2.5 PALMRobo writer (corrected format)
 - [ ] 2.6 Measured-vs-intended check (correspondence + rigid fit + count-mismatch rescue)
 - [ ] 2.7 CLI entry point (lmd-register)
@@ -394,3 +510,113 @@ of the above. NEXT: Phase 2, starting with item 2.1 (YAML config module))
   Full suite: 60/60 passing. This completes Phase 1 (items 1.1-1.10); item
   1.11 (full-suite exit check) is satisfied by this same green run, per
   the plan -- Phase 2 can now begin.
+- **2026-10-22/23 — Phase 2 items 2.1, 2.3, 2.4, 2.2 implemented** (in
+  that build order -- see the sequencing note on the 2.3 checklist entry
+  above for why 2.3/2.4 were built before 2.2 despite the plan's literal
+  numbering). Full suite reached 88/88 at this point. Details of each are
+  captured directly in their respective checklist entries above (2.1,
+  2.2, 2.3, 2.4) rather than repeated here.
+- **2026-10-23 — removed built-in config defaults and silent
+  instrument-config fallback from `config.py` (2.1), post-implementation,
+  on explicit user direction.** After 2.1-2.4+2.2 were implemented and
+  committed-ready (88/88 passing), user flagged a concern before allowing
+  the commit: `load_config(path=None)` silently returning a built-in
+  default config when `--config` is omitted, and
+  `resolve_instrument_config` silently falling back to shared `defaults`
+  for any `instrument_type` with no explicit block under `instruments:`,
+  BOTH violate this project's own "fail loudly, never silently"
+  philosophy (plan Section 2.4) -- an operator could get a fully
+  functional run using QC thresholds they never saw, reviewed, or
+  consciously approved. User's explicit direction: "nothing should ever
+  fail silently... I don't want built-in defaults," confirmed to apply
+  specifically to `--config`/`load_config` and to the
+  per-instrument-config fallback, while leaving OTHER already-plan-
+  specified defaults alone (`--target-radius` default of 15,
+  `expected_flip` default of `false` are both fine and unchanged -- those
+  are deliberate, plan-documented, operator-visible defaults for
+  individual CLI/config VALUES, not a wholesale "skip configuring this
+  entirely" escape hatch like the two removed behaviors were).
+  **Changes made:**
+  1. Plan document (Section 2.1) rewritten with a design-correction note
+     at the top of the item, `load_config(path=None)` changed to
+     `load_config(path)` (now required) throughout the item's prose and
+     acceptance criteria, and `resolve_instrument_config`'s behavior for
+     an unconfigured `instrument_type` changed from "fall back to
+     defaults-only" to "raise ValueError." Section 2.7's CLI entry-point
+     description updated: `--config` moved from "optional, YAML
+     thresholds" to a third REQUIRED argument alongside
+     `--lmd-fiducials`/`--instrument`. Section 2.9's preview-QC entry
+     point updated identically for its own `--config` flag.
+  2. `config.py` rewritten: removed `_BUILTIN_DEFAULTS` /
+     `_BUILTIN_INSTRUMENTS` module constants and `_builtin_config()`
+     entirely (no built-in config of any kind exists in the code anymore).
+     `load_config(path)` -- `path` is now a plain required positional
+     argument, no default value, no `None`-handling branch.
+     `resolve_instrument_config` now looks up
+     `config.get("instruments", {})`, and if `instrument_type` is not a
+     key in it, raises `ValueError` naming the missing instrument_type and
+     listing (sorted, comma-joined, or the literal string "(none)" if
+     empty) which instruments ARE configured -- only AFTER that check
+     passes does it proceed to merge `defaults -> instrument_block ->
+     cli_overrides` as before.
+  3. `tests/test_config.py` rewritten to match: replaced the old
+     `test_load_config_returns_builtin_defaults_when_no_path_given` with
+     `test_load_config_path_is_a_required_argument` (asserts via
+     `inspect.signature` that `path` has no default -- tests the API shape
+     itself, not just one misuse of it); replaced
+     `test_resolve_instrument_config_unknown_instrument_falls_back_to_defaults_only`
+     with `test_resolve_instrument_config_raises_for_unconfigured_instrument_type`
+     (asserts the ValueError message names both the missing type and the
+     configured ones); added a NEW test
+     `test_resolve_instrument_config_empty_instrument_block_is_a_valid_explicit_opt_in`
+     to explicitly cover the distinction the user's design draws between
+     "instrument has an empty `{}` block" (valid, deliberate opt-in to
+     defaults) vs. "instrument is absent from `instruments:` entirely"
+     (now a hard error) -- these are NOT the same thing under the revised
+     design and conflating them would have been an easy mistake to make
+     here.
+  4. `config/qc_thresholds.example.yaml` header comment rewritten to state
+     explicitly that `--config` is required with no built-in fallback,
+     that this file is a copy-and-edit STARTING TEMPLATE never read
+     automatically by any code path, and that every instrument_type used
+     must have its own explicit `instruments:` block (empty `{}` is a
+     valid deliberate opt-in; a MISSING block is a configuration error).
+  5. **A real, previously-undetected bug was found and fixed while
+     manually re-verifying the example config file still loads correctly
+     after these changes**: `max_condition_number: 1.0e6` (written without
+     an explicit exponent sign) silently parses under PyYAML's
+     `safe_load` as the STRING `'1.0e6'`, NOT the float `1000000.0` --
+     confirmed interactively (`yaml.safe_load('x: 1.0e6')` ->
+     `{'x': '1.0e6'}` vs. `yaml.safe_load('x: 1.0e+6')` ->
+     `{'x': 1000000.0}`). This is a genuine YAML-spec quirk (the float
+     grammar requires a signed exponent for scientific notation to be
+     recognized as numeric), not anything introduced by this session's
+     config.py changes -- it had been silently present in the example
+     file since Phase 0/1. Had this threshold ever actually been compared
+     against a numeric residual/condition-number value downstream (Phase
+     3's not-yet-built `check_geometry_degeneracy`, item 3.4), it would
+     have raised a confusing `TypeError` (or silently misbehaved,
+     depending on comparison direction) far from its true root cause --
+     exactly the kind of silent-until-much-later failure this project's
+     philosophy exists to prevent. **Fix**: changed the example file to
+     `1.0e+6`, and added a NEW regression test
+     `test_example_config_file_loads_with_correct_numeric_types` that
+     loads the REAL shipped example file (not a synthetic fixture) and
+     asserts every numeric-looking default key has an actual numeric
+     Python type -- specifically so this class of mistake can't silently
+     reappear if the example file is hand-edited later. Also added
+     `test_example_config_file_has_explicit_blocks_for_shipped_instruments`
+     confirming the example file itself remains compatible with the new
+     required-instrument-block design for both `palmrobo` and
+     `generic_csv`.
+  **Full suite re-verified green after all of the above: 91/91** (88 + 2
+  replaced/added config tests + 1 new regression test = net +3 vs. the
+  pre-correction 88). `black .` run, no reformatting needed on the final
+  pass. **Lesson for future sessions**: when a design choice trades
+  "convenience" (auto-detected/implicit defaults) for "safety"
+  (explicit-everything, fail loudly), that tradeoff should be checked
+  against the project's own stated philosophy (plan Section 2.4) BEFORE
+  implementation, not after -- in this case the original 2.1 design in
+  the plan document itself already baked in the silent-fallback pattern,
+  so simply "following the plan as written" was not sufficient to catch
+  this; it took an explicit second-pass user review to surface it.

@@ -1,0 +1,303 @@
+"""Tests for parsers.py (plan Section 4.3, items 2.2-2.4).
+
+Covers the PALMRobo parser/detector (2.3), the generic CSV template
+parser/detector (2.4), and the instrument registry + select_parser()
+dispatch/auto-detect-verification logic (2.2). 2.2 is tested last/
+separately in this file since it depends on both real parser/detector
+pairs above existing already (see PROGRESS.md for the sequencing
+rationale -- the plan lists 2.2 before 2.3/2.4, but testing registry
+dispatch meaningfully requires real parsers to dispatch to).
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from lmd_fiducial_matching.parsers import (
+    parse_palmrobo,
+    detect_palmrobo,
+    parse_generic_csv,
+    detect_generic_csv,
+    INSTRUMENT_REGISTRY,
+    InstrumentSpec,
+    select_parser,
+)
+
+FIXTURES_DIR = Path(__file__).parent / "fixtures"
+
+
+# ---------------------------------------------------------------------------
+# 2.3 PALMRobo parser
+# ---------------------------------------------------------------------------
+
+
+def test_parse_palmrobo_fiducials_only_extracts_names_and_coordinates():
+    points = parse_palmrobo(FIXTURES_DIR / "palmrobo_fiducials_only.txt")
+
+    assert len(points) == 5
+    names = [p.name for p in points]
+    assert names == [
+        "m0_40X_cross_center",
+        "m1_40x_cross_center",
+        "m2_40X_cross_center",
+        "m3_40X_cross_center",
+        "m4_40X_cross_center",
+    ]
+    # Spot-check exact coordinates for the first and last element.
+    assert points[0].x == pytest.approx(132289.3)
+    assert points[0].y == pytest.approx(45294.7)
+    assert points[4].x == pytest.approx(130190.1)
+    assert points[4].y == pytest.approx(42700.1)
+
+
+def test_parse_palmrobo_fiducials_and_targets_extracts_all_rows_in_order():
+    points = parse_palmrobo(FIXTURES_DIR / "palmrobo_fiducials_and_targets.txt")
+
+    assert len(points) == 9
+    names = [p.name for p in points]
+    assert names[:5] == [
+        "m0_40X_cross_center",
+        "m1_40x_cross_center",
+        "m2_40X_cross_center",
+        "m3_40X_cross_center",
+        "m4_40X_cross_center",
+    ]
+    assert names[5:] == [
+        "ROI_0_center circle_40x",
+        "ROI_01_circle_center_40X",
+        "ROI_02_circle_center_40x",
+        "ROI_03_circle_center_40x",
+    ]
+    # Spot-check one target row's coordinates.
+    roi0 = points[5]
+    assert roi0.x == pytest.approx(132175.5)
+    assert roi0.y == pytest.approx(49220.1)
+
+
+def test_parse_palmrobo_raises_clear_error_on_truncated_file():
+    """A main-data line with no matching coordinate line (file ends mid-
+    element) must raise a clear error, not silently return partial data.
+    """
+    with pytest.raises(ValueError, match="(?i)coordinate|truncat|incomplete"):
+        parse_palmrobo(FIXTURES_DIR / "palmrobo_truncated.txt")
+
+
+def test_parse_palmrobo_raises_clear_error_on_nonexistent_file():
+    with pytest.raises(FileNotFoundError):
+        parse_palmrobo(FIXTURES_DIR / "does_not_exist.txt")
+
+
+def test_parse_palmrobo_reads_utf8_encoded_file(tmp_path):
+    text = (FIXTURES_DIR / "palmrobo_fiducials_only.txt").read_text(encoding="utf-8")
+    utf8_path = tmp_path / "utf8_variant.txt"
+    utf8_path.write_bytes(text.encode("utf-8"))
+
+    points = parse_palmrobo(utf8_path)
+
+    assert len(points) == 5
+    assert points[0].name == "m0_40X_cross_center"
+
+
+def test_parse_palmrobo_reads_cp1252_encoded_file_via_fallback(tmp_path):
+    """Per Section 2.3/2.5: attempt UTF-8 first, fall back to cp1252 on
+    UnicodeDecodeError. Build a cp1252-encoded variant (with a byte that is
+    invalid UTF-8 but valid cp1252, e.g. the degree sign 0xB0) to confirm
+    the fallback actually engages rather than just silently succeeding
+    because the content happened to be plain ASCII both ways.
+    """
+    text = (FIXTURES_DIR / "palmrobo_fiducials_only.txt").read_text(encoding="utf-8")
+    # Inject a cp1252-only byte (ring/degree-like char) into a comment-free
+    # area (the Version line) so it's not part of any Point's name/coords.
+    text = text.replace("V 4.9.0.0", "V 4.9.0.0 \u00b0C")
+    cp1252_path = tmp_path / "cp1252_variant.txt"
+    cp1252_path.write_bytes(text.encode("cp1252"))
+
+    points = parse_palmrobo(cp1252_path)
+
+    assert len(points) == 5
+    assert points[0].name == "m0_40X_cross_center"
+
+
+def test_detect_palmrobo_true_on_matching_fixture():
+    assert detect_palmrobo(FIXTURES_DIR / "palmrobo_fiducials_only.txt") is True
+
+
+def test_detect_palmrobo_false_on_non_matching_fixture():
+    assert detect_palmrobo(FIXTURES_DIR / "generic_instrument.csv") is False
+
+
+# ---------------------------------------------------------------------------
+# 2.4 Generic CSV instrument parser (template)
+# ---------------------------------------------------------------------------
+
+
+def test_parse_generic_csv_extracts_names_and_coordinates():
+    points = parse_generic_csv(FIXTURES_DIR / "generic_instrument.csv")
+
+    assert len(points) == 7
+    assert points[0].name == "FID0"
+    assert points[0].x == pytest.approx(10.0)
+    assert points[0].y == pytest.approx(20.0)
+    assert points[-1].name == "ROI_2"
+    assert points[-1].x == pytest.approx(14.0)
+    assert points[-1].y == pytest.approx(27.5)
+
+
+def test_parse_generic_csv_raises_clear_error_on_nonexistent_file():
+    with pytest.raises(FileNotFoundError):
+        parse_generic_csv(FIXTURES_DIR / "does_not_exist.csv")
+
+
+def test_detect_generic_csv_true_on_matching_fixture():
+    assert detect_generic_csv(FIXTURES_DIR / "generic_instrument.csv") is True
+
+
+def test_detect_generic_csv_false_on_non_matching_fixture():
+    assert detect_generic_csv(FIXTURES_DIR / "palmrobo_fiducials_only.txt") is False
+
+
+# ---------------------------------------------------------------------------
+# 2.2 Instrument registry + select_parser()
+# ---------------------------------------------------------------------------
+#
+# The mismatch/no-match warning tests below use an INJECTED fake registry
+# (select_parser's optional `registry` parameter) rather than the real
+# INSTRUMENT_REGISTRY, so they test select_parser's dispatch/warning LOGIC
+# in isolation from any particular real parser's ability to actually
+# handle mismatched file content (e.g. parse_palmrobo raising outright on
+# a plain CSV file, which would otherwise make a "specify palmrobo for a
+# CSV file" scenario untestable for the warning behavior specifically).
+
+
+def test_instrument_registry_contains_palmrobo_and_generic_csv():
+    assert "palmrobo" in INSTRUMENT_REGISTRY
+    assert "generic_csv" in INSTRUMENT_REGISTRY
+    assert isinstance(INSTRUMENT_REGISTRY["palmrobo"], InstrumentSpec)
+    assert INSTRUMENT_REGISTRY["palmrobo"].parser_fn is parse_palmrobo
+    assert INSTRUMENT_REGISTRY["palmrobo"].detect_fn is detect_palmrobo
+    assert INSTRUMENT_REGISTRY["generic_csv"].parser_fn is parse_generic_csv
+    assert INSTRUMENT_REGISTRY["generic_csv"].detect_fn is detect_generic_csv
+
+
+def test_select_parser_dispatches_to_correct_parser_by_instrument_type():
+    points = select_parser("palmrobo", FIXTURES_DIR / "palmrobo_fiducials_only.txt")
+    assert len(points) == 5
+    assert points[0].name == "m0_40X_cross_center"
+
+    points = select_parser("generic_csv", FIXTURES_DIR / "generic_instrument.csv")
+    assert len(points) == 7
+    assert points[0].name == "FID0"
+
+
+def test_select_parser_unrecognized_instrument_type_raises_value_error_listing_options():
+    with pytest.raises(ValueError) as exc_info:
+        select_parser("palmrbo", FIXTURES_DIR / "palmrobo_fiducials_only.txt")
+
+    message = str(exc_info.value)
+    assert "palmrbo" in message
+    assert "palmrobo" in message
+    assert "generic_csv" in message
+
+
+def _fake_registry_for_mismatch_tests():
+    """A minimal fake registry with trivial, always-succeeding parsers, to
+    isolate select_parser's dispatch/warning logic from real-parser
+    compatibility concerns.
+
+    "type_a" always detects True; "type_b" always detects False; both
+    parsers just return an empty point list (the warning logic never
+    needs to inspect the parsed result).
+    """
+    return {
+        "type_a": InstrumentSpec(
+            parser_fn=lambda path: [], detect_fn=lambda path: True
+        ),
+        "type_b": InstrumentSpec(
+            parser_fn=lambda path: [], detect_fn=lambda path: False
+        ),
+    }
+
+
+def test_select_parser_warns_when_file_matches_a_different_registered_detector(caplog):
+    """Specifying 'type_b' (whose own detector says False) for a file that
+    'type_a's detector matches (True) should still dispatch to type_b's
+    parser (trusting the explicit flag) but log a loud warning naming both
+    the specified type and the type that actually matched.
+    """
+    registry = _fake_registry_for_mismatch_tests()
+
+    with caplog.at_level("WARNING"):
+        select_parser(
+            "type_b", FIXTURES_DIR / "generic_instrument.csv", registry=registry
+        )
+
+    assert len(caplog.records) == 1
+    message = caplog.records[0].message
+    assert "type_b" in message
+    assert "type_a" in message
+
+
+def test_select_parser_warns_softly_when_no_detector_matches_at_all(caplog):
+    """If no registered detector (including the specified type's own)
+    matches the file, select_parser should still trust the explicit flag
+    and dispatch, but log a softer warning that the file doesn't clearly
+    match any known format.
+    """
+    registry = {
+        "type_b": InstrumentSpec(
+            parser_fn=lambda path: [], detect_fn=lambda path: False
+        ),
+        "type_c": InstrumentSpec(
+            parser_fn=lambda path: [], detect_fn=lambda path: False
+        ),
+    }
+
+    with caplog.at_level("WARNING"):
+        select_parser(
+            "type_b", FIXTURES_DIR / "generic_instrument.csv", registry=registry
+        )
+
+    assert len(caplog.records) == 1
+    message = caplog.records[0].message
+    assert "type_b" in message
+    assert "any known format" in message or "no" in message.lower()
+
+
+def test_select_parser_no_warning_when_specified_types_own_detector_matches(caplog):
+    """If the specified type's own detector matches, select_parser
+    proceeds silently -- no warning logged, regardless of what other
+    detectors in the registry say.
+    """
+    registry = _fake_registry_for_mismatch_tests()
+
+    with caplog.at_level("WARNING"):
+        select_parser(
+            "type_a", FIXTURES_DIR / "generic_instrument.csv", registry=registry
+        )
+
+    assert len(caplog.records) == 0
+
+
+def test_select_parser_real_registry_no_match_warning_end_to_end(caplog):
+    """End-to-end sanity check using the REAL registry (not a fake one): a
+    CSV file with an extra column ("name,x,y,notes") fails
+    detect_generic_csv's exact-header check (it expects exactly
+    ["name", "x", "y"]) and obviously fails detect_palmrobo too -- so NO
+    registered detector matches, exercising the real registry's "no
+    detector matches at all" soft-warning branch. generic_csv's actual
+    PARSER still succeeds on this file regardless (csv.DictReader simply
+    ignores the extra "notes" column), making this an honest end-to-end
+    exercise of the real registry without requiring any parser to handle
+    truly incompatible content.
+    """
+    with caplog.at_level("WARNING"):
+        points = select_parser(
+            "generic_csv", FIXTURES_DIR / "generic_instrument_with_extra_column.csv"
+        )
+
+    assert len(points) == 4
+    assert points[0].name == "FID0"
+    assert len(caplog.records) == 1
+    assert "generic_csv" in caplog.records[0].message
