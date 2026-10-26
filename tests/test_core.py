@@ -27,6 +27,8 @@ from lmd_fiducial_matching.core import (
     fit_rigid_transform,
     identify_missing_fiducial,
     MissingFiducialResult,
+    find_best_rigid_correspondence,
+    RigidCorrespondenceResult,
 )
 
 # ---------------------------------------------------------------------------
@@ -1330,3 +1332,82 @@ def test_identify_missing_fiducial_raises_on_wrong_length_relationship():
         identify_missing_fiducial(
             wrong_length_measured, intended_points, margin_fraction=0.5
         )
+
+
+# ---------------------------------------------------------------------------
+# 2.6 find_best_rigid_correspondence -- the LMD-measured-vs-LMD-intended
+# correspondence check (equal-count case, no missing fiducial)
+# ---------------------------------------------------------------------------
+#
+# Mirrors find_best_correspondence (1.4) exactly in structure (brute-force
+# permutation search, best_assignment/best_residual/second_best_residual/
+# margin), but scores each candidate permutation with fit_rigid_transform
+# instead of fit_affine_transform -- per the same reasoning already applied
+# to identify_missing_fiducial above: `measured` and `intended` are always
+# LMD-frame measurements of the SAME physical slide (never two different
+# instruments), so an affine-permissive search could mask a genuinely
+# wrong correspondence (e.g. mislabeled fiducials from the LMD's own
+# re-measurement step) by quietly absorbing it via scale/shear -- exactly
+# the failure mode discovered and corrected in identify_missing_fiducial's
+# design earlier in this file.
+
+
+def test_find_best_rigid_correspondence_resolves_scrambled_real_constellation():
+    reference_points = _points_from_xy(_CONSTELLATION_5PT, prefix="FID")
+
+    matrix = _rotation_translation_matrix(theta_degrees=20.0, tx=300.0, ty=-150.0)
+    transformed_xy = _apply_matrix(matrix, _CONSTELLATION_5PT)
+    # Scramble the order relative to reference_points.
+    scrambled_order = [2, 0, 4, 1, 3]
+    scrambled_xy = transformed_xy[scrambled_order]
+    candidate_points = _points_from_xy(scrambled_xy, prefix="MEAS")
+
+    result = find_best_rigid_correspondence(candidate_points, reference_points)
+
+    assert isinstance(result, RigidCorrespondenceResult)
+    # candidate_points[best_assignment[i]] should correspond to reference_points[i]
+    # for every i -- i.e. best_assignment should recover the inverse of
+    # scrambled_order.
+    recovered = [candidate_points[j] for j in result.best_assignment]
+    expected = _points_from_xy(transformed_xy, prefix="MEAS")
+    # Names will differ (recovered points keep their scrambled-source names),
+    # but positions must match the correct (unscrambled) order exactly.
+    for r, e in zip(recovered, expected):
+        assert r.x == pytest.approx(e.x, abs=1e-6)
+        assert r.y == pytest.approx(e.y, abs=1e-6)
+    assert result.best_residual == pytest.approx(0.0, abs=1e-6)
+    assert result.margin > 0.0
+
+
+def test_find_best_rigid_correspondence_rejects_mislabeled_fiducials_decisively():
+    """A genuinely MISLABELED correspondence (two fiducials swapped at the
+    LMD's own re-measurement step) must NOT be silently absorbed by the
+    rigid fit -- confirm the correctly-resolved assignment (not the
+    mislabeled naive order) wins decisively, by rigid-fit residual.
+    """
+    reference_points = _points_from_xy(_CONSTELLATION_5PT, prefix="FID")
+
+    matrix = _rotation_translation_matrix(theta_degrees=5.0, tx=50.0, ty=20.0)
+    transformed_xy = _apply_matrix(matrix, _CONSTELLATION_5PT)
+    # Swap two entries (simulating a mislabeling) relative to reference order.
+    swapped_order = [0, 1, 2, 4, 3]
+    swapped_xy = transformed_xy[swapped_order]
+    candidate_points = _points_from_xy(swapped_xy, prefix="MEAS")
+
+    result = find_best_rigid_correspondence(candidate_points, reference_points)
+
+    # The correctly-resolved assignment should recover near-zero residual
+    # (the swap is just a relabeling, not a geometric change) -- confirming
+    # the search found the TRUE correspondence despite the swapped input
+    # order, decisively better than the naive (still-swapped) order would
+    # score.
+    assert result.best_residual == pytest.approx(0.0, abs=1e-6)
+    assert result.best_assignment != tuple(range(5))  # not naive positional order
+    assert result.margin > 0.0
+
+
+def test_find_best_rigid_correspondence_raises_on_mismatched_lengths():
+    candidate_points = _points_from_xy(_CONSTELLATION_5PT, prefix="MEAS")
+    reference_points = _points_from_xy(_CONSTELLATION_5PT[:-1], prefix="FID")
+    with pytest.raises(ValueError, match="same length"):
+        find_best_rigid_correspondence(candidate_points, reference_points)

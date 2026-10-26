@@ -582,42 +582,100 @@ def fit_rigid_transform(
 
 
 # ---------------------------------------------------------------------------
-# 2.6 identify_missing_fiducial -- fewer-measured-than-intended rescue flow
+# 2.6 find_best_rigid_correspondence -- the rigid-fit analogue of
+# find_best_correspondence (1.4), used throughout Section 2.6
 # ---------------------------------------------------------------------------
 #
-# REVISED design (see PROGRESS.md for the full discussion): both `measured`
-# and `intended` are always real LMD-frame coordinates -- the freshly
-# re-measured LMD session file and the LMD's own originally-etched file --
-# never two different instruments. So unlike the main cross-instrument
-# correspondence search (1.4, which legitimately needs a full affine fit
-# to absorb scale/shear differences between instruments), this uses
-# fit_rigid_transform (rotation+translation only) for each candidate
-# exclusion's correspondence search, consistent with the rest of Section
-# 2.6's design (both the main rigid-fit comparison and this rescue flow
-# are built around the same "same instrument, same slide, only a rigid
-# repositioning is physically possible" assumption).
+# REVISED design (see PROGRESS.md for the full discussion): `measured` and
+# `intended` (the two files this entire Section 2.6 compares) are always
+# real LMD-frame coordinates -- the freshly re-measured LMD session file
+# and the LMD's own originally-etched file -- never two different
+# instruments. So unlike the main cross-instrument correspondence search
+# (1.4, which legitimately needs a full affine fit to absorb scale/shear
+# differences between instruments), every correspondence search within
+# Section 2.6 (both this function and identify_missing_fiducial's rescue
+# flow) uses fit_rigid_transform (rotation+translation only) instead --
+# an affine-permissive search could otherwise mask a genuinely wrong
+# correspondence (e.g. fiducials mislabeled by the LMD's own
+# re-measurement step) by quietly absorbing it via scale/shear, exactly
+# the failure mode discovered and corrected in identify_missing_fiducial's
+# original (affine-based) design attempt.
+
+
+class RigidCorrespondenceResult(NamedTuple):
+    """Result of find_best_rigid_correspondence (plan Section 2.6).
+
+    Structurally identical to CorrespondenceResult (1.4), but every
+    candidate permutation is scored by fit_rigid_transform instead of
+    fit_affine_transform -- see the module-level design note above for
+    why these two files specifically need the stricter, reflection-free,
+    scale/shear-free rigid fit rather than the full affine fit.
+
+    `best_assignment` is a tuple of indices into `candidate_points` such
+    that `candidate_points[best_assignment[i]]` corresponds to
+    `reference_points[i]`, for every i.
+    """
+
+    best_assignment: tuple[int, ...]
+    best_residual: float
+    second_best_residual: float
+    margin: float
+
+
+def find_best_rigid_correspondence(
+    candidate_points: list[Point], reference_points: list[Point]
+) -> RigidCorrespondenceResult:
+    """Brute-force search over all N! orderings of candidate_points against
+    reference_points, fitting a RIGID (rotation+translation-only,
+    fit_rigid_transform) transform for each candidate assignment and
+    recording its residual -- the rigid-fit analogue of
+    find_best_correspondence (1.4), for the LMD-measured-vs-LMD-intended
+    comparison in Section 2.6 (see the module-level design note above for
+    why rigid rather than affine).
+
+    Raises ValueError if len(candidate_points) != len(reference_points).
+    """
+    if len(candidate_points) != len(reference_points):
+        raise ValueError(
+            "find_best_rigid_correspondence requires candidate_points and "
+            f"reference_points to have the same length; got "
+            f"{len(candidate_points)} and {len(reference_points)}."
+        )
+
+    n = len(candidate_points)
+    scored: list[tuple[float, tuple[int, ...]]] = []
+    for perm in itertools.permutations(range(n)):
+        reordered = [candidate_points[i] for i in perm]
+        transform = fit_rigid_transform(reordered, reference_points)
+        _, rms = compute_residuals(transform, reordered, reference_points)
+        scored.append((rms, perm))
+
+    scored.sort(key=lambda item: item[0])
+    best_residual, best_assignment = scored[0]
+    second_best_residual, _ = scored[1]
+
+    return RigidCorrespondenceResult(
+        best_assignment=best_assignment,
+        best_residual=best_residual,
+        second_best_residual=second_best_residual,
+        margin=second_best_residual - best_residual,
+    )
+
+
+# ---------------------------------------------------------------------------
+# 2.6 identify_missing_fiducial -- fewer-measured-than-intended rescue flow
+# ---------------------------------------------------------------------------
 
 
 def _best_rigid_correspondence_residual(a: list[Point], b: list[Point]) -> float:
-    """Brute-force search over all permutations of `a` against `b` (same
-    length), fitting a RIGID (rotation+translation-only, fit_rigid_transform)
-    transform for each permutation and returning the smallest resulting RMS
-    residual.
-
-    This is the rigid-fit analogue of find_best_correspondence (1.4), used
-    throughout identify_missing_fiducial since both point sets here are
-    always LMD-frame measurements of the same physical slide (never two
-    different instruments) -- see the module-level design note above.
+    """Return the best (smallest) rigid-fit correspondence residual between
+    `a` and `b` (same length) -- a thin convenience wrapper around
+    find_best_rigid_correspondence's `best_residual` field, kept separate
+    since identify_missing_fiducial only ever needs the residual itself
+    (not the winning assignment), as both `a` and `b` here are already-
+    reduced leave-one-out subsets, not the original point sets.
     """
-    best: float | None = None
-    for perm in itertools.permutations(range(len(a))):
-        reordered = [a[i] for i in perm]
-        transform = fit_rigid_transform(reordered, b)
-        _, rms = compute_residuals(transform, reordered, b)
-        if best is None or rms < best:
-            best = rms
-    assert best is not None  # len(a) >= 1 guarantees at least one permutation
-    return best
+    return find_best_rigid_correspondence(a, b).best_residual
 
 
 class MissingFiducialResult(NamedTuple):

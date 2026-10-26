@@ -76,9 +76,18 @@ plan Section 5 (item 8): the tool cannot currently detect a "phantom
 extra fiducial" in the non-LMD instrument file when fewer fiducials were
 measured at the LMD session than were imaged on that instrument -- this
 is explicitly acknowledged and deferred, not solved.
-**NEXT: finish item 2.6** -- `fit_rigid_transform` and
-`identify_missing_fiducial` (+ `MissingFiducialResult`) are DONE in
-core.py with full test coverage. STILL TO BUILD: the
+**IMPORTANT -- also read the 2026-10-26 (continued) Notes entry below**:
+`find_best_rigid_correspondence` + `RigidCorrespondenceResult` are ALSO
+now done (core.py) -- the LMD-measured-vs-LMD-intended correspondence
+step uses THIS (rigid-fit), NOT the affine `find_best_correspondence`
+(1.4), for the same reason as `identify_missing_fiducial` above. Plan
+Section 2.6's "Correspondence is not assumed either" paragraph was
+rewritten accordingly.
+**NEXT: finish item 2.6** -- `fit_rigid_transform`,
+`identify_missing_fiducial` (+ `MissingFiducialResult`), and
+`find_best_rigid_correspondence` (+ `RigidCorrespondenceResult`) are
+DONE in core.py with full test coverage (131/131 full suite). STILL TO
+BUILD: the
 more-measured-than-intended immediate-hard-fail path, and the main
 orchestrating `compare_measured_vs_intended` function (NamedTuple:
 `passed: bool`, `resolved_correspondence`, `rigid_residual: float`,
@@ -529,8 +538,20 @@ of the above. NEXT: Phase 2, starting with item 2.1 (YAML config module))
       `black .` reported no changes needed on the final pass.
 - [-] 2.6 Measured-vs-intended check (correspondence + rigid fit +
       count-mismatch rescue) — IN PROGRESS. Sub-pieces completed so far:
-      `fit_rigid_transform` (core.py) and `identify_missing_fiducial` +
-      `MissingFiducialResult` (core.py), both with full TDD test coverage.
+      `fit_rigid_transform`, `identify_missing_fiducial` +
+      `MissingFiducialResult`, and `find_best_rigid_correspondence` +
+      `RigidCorrespondenceResult` (all core.py), all with full TDD test
+      coverage (131/131 full suite). `find_best_rigid_correspondence` is
+      structurally identical to the existing `find_best_correspondence`
+      (1.4)/`CorrespondenceResult` but scores every candidate permutation
+      with `fit_rigid_transform` instead of `fit_affine_transform` -- this
+      resolves the LMD-measured-vs-LMD-intended correspondence question
+      (a genuinely separate correspondence problem from 1.4's instrument-
+      vs-LMD one, confirmed via direct back-and-forth discussion, see the
+      dated Notes entry below). `_best_rigid_correspondence_residual`
+      (identify_missing_fiducial's internal helper) was refactored to a
+      thin one-line wrapper around `find_best_rigid_correspondence(...)
+      .best_residual`, removing duplicated permutation-search code.
       `compare_measured_vs_intended` (the main orchestrating check) and
       the more-measured-than-intended hard-fail path are NOT yet built.
       **MAJOR DESIGN DISCUSSION this session** (see the dated Notes entry
@@ -1008,3 +1029,92 @@ of the above. NEXT: Phase 2, starting with item 2.1 (YAML config module))
   tools require a few retries to get exact-match search blocks right,
   they are the correct, auditable way to make tracked changes, not a
   workaround-of-last-resort.
+- **2026-10-26 (continued) -- `find_best_rigid_correspondence` +
+  `RigidCorrespondenceResult` built, resolving a real inconsistency the
+  user caught by asking direct clarifying questions rather than letting
+  an inconsistent design slide through.** Full suite: 131/131 passing;
+  `black .` reported no changes needed.
+
+  **How this came up**: after committing `fit_rigid_transform` +
+  `identify_missing_fiducial`, the agent moved to start
+  `compare_measured_vs_intended` and noticed the plan's existing
+  "Correspondence is not assumed either" paragraph says this step
+  "reuses the same correspondence-search machinery from Section 1.4" --
+  i.e. the AFFINE `find_best_correspondence`. This is inconsistent with
+  the rigid-fit correction just made to `identify_missing_fiducial`
+  right above it, for the exact same pair of files (measured vs.
+  intended). Rather than silently picking one or the other, the agent
+  raised this explicitly. The user then asked a sequence of genuinely
+  good clarifying questions in response, each of which the agent
+  answered in plain language before proceeding to the next:
+    1. "What scenario is this section meant to resolve, and how does the
+       plan say to resolve it?" -- answered: it resolves whether the
+       LMD's OWN re-measurement step correctly labeled which physical
+       fiducial is which (comparing measured vs. intended), using the
+       plan's current (affine) wording.
+    2. "Didn't we already address this in Section 1.4? Why do it again?"
+       -- answered: NO, these are two DIFFERENT correspondence problems
+       on two DIFFERENT file pairs. 1.4 resolves instrument-vs-LMD
+       correspondence (for the main registration transform); this new
+       check resolves LMD-measured-vs-LMD-intended correspondence (a
+       sanity check on the LMD's own remeasurement) -- 1.4 never touches
+       the intended/etched file at all.
+    3. "Can't we just reuse the exact same solution from 1.4?" --
+       answered: mechanically yes (find_best_correspondence is generic
+       and could literally be called on this file pair), but doing so
+       would reopen the exact same risk just fixed in
+       identify_missing_fiducial: an affine-permissive search could mask
+       a genuinely wrong correspondence (e.g. LMD mislabeling) by
+       quietly absorbing it via scale/shear, since these two files
+       should never legitimately differ by more than a rigid
+       repositioning.
+    4. "Are you proposing a rigid transformation instead?" -- confirmed:
+       yes, specifically reuse 1.4's ALGORITHMIC PATTERN (brute-force
+       permutation search + best/second-best/margin) but score each
+       permutation with `fit_rigid_transform` instead of
+       `fit_affine_transform` -- essentially promoting the already-
+       existing private `_best_rigid_correspondence_residual` helper
+       (built for identify_missing_fiducial) into a full public,
+       CorrespondenceResult-shaped function.
+
+  **Implementation**: `RigidCorrespondenceResult` (NamedTuple:
+  `best_assignment: tuple[int, ...]`, `best_residual: float`,
+  `second_best_residual: float`, `margin: float`) -- structurally
+  IDENTICAL to `CorrespondenceResult` (1.4), differing only in which
+  transform-fitting function scores each permutation.
+  `find_best_rigid_correspondence(candidate_points, reference_points) ->
+  RigidCorrespondenceResult` -- same brute-force all-permutations
+  structure as `find_best_correspondence` (1.4), scored by
+  `fit_rigid_transform` + `compute_residuals` instead of
+  `fit_affine_transform`. `_best_rigid_correspondence_residual`
+  (identify_missing_fiducial's internal helper) was refactored from a
+  30-line duplicated permutation loop down to a single-line wrapper:
+  `return find_best_rigid_correspondence(a, b).best_residual` -- no
+  behavior change, confirmed by re-running all of
+  identify_missing_fiducial's existing tests (all still pass unchanged).
+
+  **3 new tests**: a scrambled-real-constellation test (confirms the
+  search recovers the correct unscrambled correspondence, residual ~0,
+  decisive margin), a deliberate-mislabeling test (two fiducials swapped
+  relative to reference order -- confirms the TRUE correspondence is
+  found and wins decisively over the swapped/naive order, by RIGID-fit
+  residual specifically, which is the whole point of this function), and
+  a mismatched-lengths error-path test.
+
+  **Plan document updated**: Section 2.6's "Correspondence is not
+  assumed either" paragraph rewritten to describe `find_best_rigid_correspondence`/
+  `RigidCorrespondenceResult` instead of a verbatim reuse of 1.4's
+  machinery, with an explicit design-correction note explaining why (the
+  same scale/shear-masking risk already identified for
+  identify_missing_fiducial). The "Severity -- hard fail by default"
+  paragraph's correspondence-resolution sub-step (0)/(1) updated to name
+  `find_best_rigid_correspondence` explicitly instead of a generic
+  "Section 1.4/1.5's margin-based gate" reference.
+
+  **STILL NOT YET BUILT for item 2.6**: the actual
+  `compare_measured_vs_intended` orchestrating function itself (which
+  will USE `find_best_rigid_correspondence` + `identify_missing_fiducial`
+  + `fit_rigid_transform` + `rigid_residual_threshold` together, per the
+  plan's "Severity -- hard fail by default" paragraph's numbered steps),
+  and the more-measured-than-intended immediate-hard-fail path. These
+  are the next things to build, continuing the same TDD pattern.
