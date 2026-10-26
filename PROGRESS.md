@@ -48,11 +48,13 @@ document itself was found and corrected. Read these Notes before touching
 `core.py` further -- they explain WHY several things look the way they do.)
 
 **PHASE 2: IN PROGRESS.** Items 2.1 (config.py), 2.3+2.4+2.2 (parsers.py),
-2.5 (writer.py) are DONE — full suite 102/102 green. NOTE on sequencing:
-2.3 (PALMRobo parser) and 2.4 (generic CSV parser) were deliberately
-built BEFORE 2.2 (instrument registry), per explicit user direction, even
-though the plan lists 2.2 first -- registry dispatch isn't meaningfully
-testable without real parser/detector functions to dispatch to.
+2.5 (writer.py) are DONE. Item 2.6 is IN PROGRESS (see the checklist entry
+and the 2026-10-26 Notes entry below for full detail) -- full suite
+128/128 green at last check. NOTE on sequencing: 2.3 (PALMRobo parser) and
+2.4 (generic CSV parser) were deliberately built BEFORE 2.2 (instrument
+registry), per explicit user direction, even though the plan lists 2.2
+first -- registry dispatch isn't meaningfully testable without real
+parser/detector functions to dispatch to.
 **IMPORTANT -- read the 2026-10-23 Notes entry below before touching
 config.py or any CLI work that uses it**: `load_config`/
 `resolve_instrument_config` were REVISED post-implementation to remove
@@ -63,17 +65,33 @@ REQUIRED CLI arg (no "omit it to get defaults" path), and every
 `resolve_instrument_config` raises. Keep this same "no silent fallback,
 fail loudly on anything unconfigured" philosophy in mind when building
 the CLI (2.7/2.9) -- `--config` must be parsed as required, not optional.
-**NEXT: item 2.6** (measured-vs-intended check -- the most involved item
-in Phase 2, see its detailed design in plan Section 2.6: correspondence
-search reuse, rotation+translation-only rigid fit with reflection
-EXCLUDED, fiducial-count-mismatch rescue flow for fewer-measured-than-
-intended, immediate hard-fail for more-measured-than-intended). This item
-has no dedicated module yet -- it likely belongs in `core.py` (reusing
-1.4/1.5's correspondence machinery directly) or a new function group
-within it; read plan Section 2.6 in full before starting, it is the
-longest and most design-heavy single item in Phase 2. Proceed with the
-same TDD pattern (write failing test first, then implement) through items
-2.6-2.9. Key things to remember from the plan for the rest of Phase 2:
+**IMPORTANT -- read the 2026-10-26 Notes entry below in full before
+continuing 2.6**: `--intended-fiducials` is now a REQUIRED CLI arg
+everywhere (plan Sections 1.1/2.6/2.7/3.6/3.10 all updated) -- NOT
+optional as originally planned. `identify_missing_fiducial` uses
+`fit_rigid_transform`-based correspondence search (NOT the affine
+`find_best_correspondence`), since both measured/intended are always
+same-instrument LMD-frame coordinates. A NEW open limitation was added to
+plan Section 5 (item 8): the tool cannot currently detect a "phantom
+extra fiducial" in the non-LMD instrument file when fewer fiducials were
+measured at the LMD session than were imaged on that instrument -- this
+is explicitly acknowledged and deferred, not solved.
+**NEXT: finish item 2.6** -- `fit_rigid_transform` and
+`identify_missing_fiducial` (+ `MissingFiducialResult`) are DONE in
+core.py with full test coverage. STILL TO BUILD: the
+more-measured-than-intended immediate-hard-fail path, and the main
+orchestrating `compare_measured_vs_intended` function (NamedTuple:
+`passed: bool`, `resolved_correspondence`, `rigid_residual: float`,
+`message: str`) that ties together count-mismatch handling (including
+the rescue flow via `identify_missing_fiducial`), correspondence
+resolution, the rigid-fit comparison, and the `rigid_residual_threshold`
+check -- see plan Section 2.6's "Severity -- hard fail by default"
+paragraph for the exact step-by-step order. This item has no dedicated
+module yet -- it currently lives in `core.py`, following
+`fit_rigid_transform`/`identify_missing_fiducial`. Proceed with the same
+TDD pattern (write failing test first, then implement) through the rest
+of 2.6, then 2.7-2.9. Key things to remember from the plan for the rest
+of Phase 2:
 - PALMRobo format is tab-delimited, TWO physical lines per element (main
   data row + `.`-prefixed coordinate row `.\t{x},{y}`), name comes from
   the `Comment` column (11th column, 0-indexed 10), NO footer section.
@@ -509,7 +527,31 @@ of the above. NEXT: Phase 2, starting with item 2.1 (YAML config module))
       completely; no further open/deferred items remain for this item.
       Full suite re-verified green after all of the above: 119/119;
       `black .` reported no changes needed on the final pass.
-- [ ] 2.6 Measured-vs-intended check (correspondence + rigid fit + count-mismatch rescue)
+- [-] 2.6 Measured-vs-intended check (correspondence + rigid fit +
+      count-mismatch rescue) — IN PROGRESS. Sub-pieces completed so far:
+      `fit_rigid_transform` (core.py) and `identify_missing_fiducial` +
+      `MissingFiducialResult` (core.py), both with full TDD test coverage.
+      `compare_measured_vs_intended` (the main orchestrating check) and
+      the more-measured-than-intended hard-fail path are NOT yet built.
+      **MAJOR DESIGN DISCUSSION this session** (see the dated Notes entry
+      below for the full blow-by-blow) resulted in TWO real design
+      corrections to the plan itself, not just implementation details:
+      (1) `identify_missing_fiducial`'s correspondence search now uses
+      `fit_rigid_transform` instead of the affine `find_best_correspondence`
+      (since both measured/intended are always same-instrument LMD-frame
+      coordinates, never two different instruments); (2) the
+      `--intended-fiducials` file was changed from OPTIONAL to REQUIRED
+      across the whole plan (Sections 1.1, 2.6, 2.7, 3.6, 3.10) --
+      `identify_missing_fiducial`'s entire rescue flow is only possible
+      when this file exists, so requiring it removes a confusing
+      "optional file this rescue flow silently depends on" asymmetry.
+      A new open limitation (item 8) was also added to plan Section 5:
+      the tool currently cannot detect a "phantom extra fiducial" in the
+      non-LMD instrument file when fewer fiducials were measured at the
+      LMD than were imaged on that instrument, since the non-LMD
+      instrument file's format is unknown/variable and there's no
+      generic way to distinguish an extra real fiducial row from a
+      legitimate nearby target without per-instrument format knowledge.
 - [ ] 2.7 CLI entry point (lmd-register)
 - [ ] 2.8 Phase 2 integration tests
 - [ ] 2.9 Early preview QC entry point (lmd-preview-qc)
@@ -803,3 +845,166 @@ of the above. NEXT: Phase 2, starting with item 2.1 (YAML config module))
   the plan document itself already baked in the silent-fallback pattern,
   so simply "following the plan as written" was not sufficient to catch
   this; it took an explicit second-pass user review to surface it.
+- **2026-10-26 -- Phase 2.6 started: `fit_rigid_transform` +
+  `identify_missing_fiducial` built, with a significant mid-implementation
+  design correction discovered through direct user questioning rather
+  than silently guessed at.** Full suite: 128/128 passing at the end of
+  this entry; `black .` reformatted core.py/test_core.py (no logic
+  changes), re-verified green.
+
+  **Part 1 -- `fit_rigid_transform` (core.py), clean TDD, no surprises.**
+  Implemented via the classic Kabsch algorithm (SVD of the cross-
+  covariance matrix between centered src/dst points), with the standard
+  reflection-correction step (negate the last singular vector if
+  det(R) < 0) KEPT rather than removed -- this is exactly what makes the
+  fit a genuine rotation-only fit instead of a reflection-permitting one,
+  unlike fit_affine_transform (1.6) which allows reflection freely.
+  Returns a TransformResult with scale always (1.0, 1.0), shear always
+  0.0, flip_detected always False (no reflection is EVER fitted, by
+  construction, regardless of input). 6 tests: exact noise-free recovery,
+  a large-but-legitimate rotation+translation (simulating a different
+  mount slot, per Section 2.6's design note -- confirms the fit isn't
+  fooled by large offsets), a deliberate 2x-scale-only input confirming
+  the fit does NOT silently absorb scale (residual stays large, proving
+  this really is rotation+translation-only), a deliberate mirror-image
+  input confirming reflection is REJECTED even when it would obviously
+  fit better (residual stays large -- the defining behavioral difference
+  from fit_affine_transform), and two error-path tests (mismatched
+  lengths, fewer than 2 points). All passed on first implementation
+  attempt -- no corrections needed for this part.
+
+  **Part 2 -- `identify_missing_fiducial`: a real design flaw was caught
+  BEFORE being silently shipped, through direct user pushback on an
+  unexplained tool-use pattern.** First implementation attempt reused
+  `find_best_correspondence` (the AFFINE correspondence search from 1.4)
+  for each candidate exclusion, with a decisiveness threshold borrowed
+  directly from `compute_r_worst_case` applied to the single
+  best-scoring candidate's reduced intended set. This FAILED two of its
+  own tests immediately: a realistic "one fiducial truly missing" case
+  came back `identified=False` (threshold too strict), and a deliberately
+  symmetric 4-point square came back `identified=True` with a margin of
+  ~1e-15 (floating-point noise was being treated as a decisive signal,
+  since a perfectly symmetric R_worst_case is itself ~0). When debugging
+  this by running ad-hoc exploratory Python snippets without first
+  explaining the reasoning, the user correctly stopped and asked "what
+  are you doing? how does this fit into the plan?" -- a fair challenge,
+  since several diagnostic commands had been run with no narration of
+  what was being checked or why. This prompted a proper plain-language
+  design discussion (not more silent trial-and-error), which surfaced
+  TWO real, previously-unaddressed design questions:
+
+  1. **User question: "how would we even know which fiducial is missing
+     if we didn't have the LMD's intended/etched coordinates?"** This
+     reframed the whole problem correctly: `identify_missing_fiducial`
+     is ONLY possible, and ONLY needed, when the optional intended/etched
+     file is supplied -- without it, N simply comes from however many
+     rows the LMD session file has (per the existing Section 1.2 rule),
+     and there is no "missing fiducial" concept at all from the tool's
+     point of view. This directly motivated design correction #2 below.
+     A SEPARATE, adjacent concern was also raised and explicitly
+     deferred (NOT solved): if the non-LMD instrument file was imaged
+     with 5 real fiducials but the LMD session only re-measured 4 (one
+     damaged), the existing "first N rows = fiducial candidates" rule
+     (N=4 here) would silently misclassify the instrument file's 5th
+     real fiducial row as an ordinary target. This is NOT fixable right
+     now without per-instrument format knowledge the tool explicitly
+     doesn't have (per Section 1.2.2's three-part onboarding model) --
+     documented as a new, explicit open limitation, plan Section 5 item
+     8, rather than attempted speculatively.
+  2. **Design correction: `--intended-fiducials` changed from OPTIONAL
+     to REQUIRED, project-wide.** Per direct user decision ("let's just
+     make that part of the overall tool design... let's make it
+     required"), updated plan Sections 1.1 (session-model bullet), 2.6
+     (header + intro + severity paragraph + acceptance criteria), 2.7
+     (CLI args: now 4 required args, not 3), 3.6 (QC aggregation: this
+     check always runs now, no "not run" branch), and 3.10 (final
+     consolidation wording). Section 2.9 (the preview-QC entry point)
+     needed NO change -- it already required this file for an
+     independent reason (it's the only fiducial reference available
+     before the LMD remount), so this change brings the two entry
+     points into alignment rather than introducing a new asymmetry.
+  3. **Design correction: the correspondence search inside
+     `identify_missing_fiducial` now uses `fit_rigid_transform`, not the
+     affine `find_best_correspondence`.** User-prompted realization:
+     `measured` and `intended` here are BOTH always real LMD-frame
+     coordinates from the SAME instrument (the LMD itself) -- never two
+     different instruments needing scale/shear absorption. The only
+     legitimate difference between them is a rigid repositioning
+     (different mount slot, slight rotation) -- exactly what
+     `fit_rigid_transform` models, and exactly why the rest of Section
+     2.6 is already built around rigid-fit residuals, not affine ones.
+     Using the affine search had been silently "too permissive" -- its
+     extra scale/shear degrees of freedom could force deceptively good
+     fits onto genuinely mismatched point counts, which was very likely
+     the real cause of the original threshold misbehavior, not a flaw
+     in the threshold formula itself.
+  4. **New threshold design, directly analogous to but NOT identical to
+     `compute_r_worst_case` (1.2.3), reasoned out loud and NUMERICALLY
+     VERIFIED on the real m0-m4 constellation before being implemented
+     (per explicit user instruction: "run this idea using the proposed
+     5 point constellation and see what you get").** The key insight:
+     `R_worst_case` (1.2.3) is a property of ONE fixed point set
+     scrambled against itself; here, every candidate exclusion produces
+     a DIFFERENT point subset, so there's no single fixed set to
+     self-scramble. The correct analogue: for every pair of DIFFERENT
+     candidate exclusions i, j, compute how well their two resulting
+     leave-one-out shapes can be rigidly fit to EACH OTHER (best
+     permutation) -- this measures "how geometrically distinguishable
+     is excluding i from excluding j," a pure property of the intended
+     5-point design alone, no measured data involved. The smallest such
+     pairwise similarity, times margin_fraction, is the threshold.
+     **Verified via a throwaway exploration script** (written to /tmp,
+     run, inspected, and deleted once its purpose was served -- not left
+     in the repo) against the REAL m0-m4 constellation: for a realistic
+     "fiducial 3 truly missing" scenario, the correct exclusion scores a
+     rigid-fit residual of 0.000000, the best wrong exclusion (4) scores
+     1090.8071, and -- independently -- the worst-case PAIRWISE
+     leave-one-out similarity computed from the intended geometry alone
+     (no measured data) is ALSO exactly 1090.8071 (the "exclude 3 vs.
+     exclude 4" pair). This is not a coincidence: the real margin in a
+     clean single-missing-fiducial scenario is lower-bounded by exactly
+     this pure-geometry quantity, mirroring how R_worst_case behaves in
+     the original 1.2.3 design. Implemented as `_best_rigid_correspondence_residual`
+     (a private helper generalizing the brute-force-permutation pattern
+     to rigid fits) plus the pairwise double-loop inside
+     `identify_missing_fiducial` itself.
+  5. **Test redesign, twice, following the same "verify numerically
+     before asserting" discipline the user required for the main
+     implementation.** The first "ambiguous case" test used a perfectly
+     symmetric square, which produced a margin AND threshold both at
+     ~1e-15/1e-16 -- a numerically meaningless, rounding-error-dependent
+     comparison (confirmed this empirically: the test failed with
+     `identified=True, margin=7.2e-16`, i.e. pure floating-point noise
+     happened to land on the "decisive" side). Per the user's own
+     earlier observation ("we won't have a perfectly symmetrical case"),
+     replaced this with a deliberately NEAR-ambiguous but NOT exactly
+     symmetric 5-point layout, numerically explored first (via another
+     throwaway /tmp script) to find a real, non-degenerate case where
+     the true margin (~0.1205) is almost exactly equal to the
+     pure-geometry worst-case threshold baseline (~0.1205) -- using
+     `margin_fraction=1.0` (stricter than the 0.5 default) to correctly
+     register this as NOT decisive, without relying on floating-point
+     noise at all. This is a more honest, realistic test of the
+     decisiveness gate's actual judgment than an exactly-symmetric
+     degenerate case could ever be.
+  6. **6 tests total for `identify_missing_fiducial`** (clean single-
+     missing-fiducial case with an exact margin assertion of
+     `pytest.approx(1090.8071, abs=0.01)`, the near-ambiguous
+     not-identified case described above, and a wrong-length-relationship
+     error-path test) -- all passing.
+
+  **Process note for future sessions, explicitly called out by the user
+  during this session:** several ad-hoc diagnostic Python commands were
+  run via `execute_command` with heredocs/temp scripts WITHOUT first
+  explaining what was being checked or why, which the user correctly
+  flagged twice as confusing/unexplained tool use. The corrected pattern
+  going forward: narrate the reasoning and the specific question being
+  investigated BEFORE running an exploratory script, keep such scripts
+  in `/tmp` (never committed to the repo) and delete them once their
+  one-time purpose is served, and prefer proper editing tools
+  (`apply_diff`/`write_to_file`) over ad-hoc `python3 -c "..."` one-liners
+  for actually modifying tracked repository files (a separate incident
+  this same session, modifying the plan document) -- even when those
+  tools require a few retries to get exact-match search blocks right,
+  they are the correct, auditable way to make tracked changes, not a
+  workaround-of-last-resort.

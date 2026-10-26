@@ -488,6 +488,247 @@ def compute_residuals(
 
 
 # ---------------------------------------------------------------------------
+# 2.6 Rigid (rotation+translation-only) fit, reflection explicitly excluded
+# ---------------------------------------------------------------------------
+#
+# Used by the measured-vs-intended check (plan Section 2.6): unlike
+# fit_affine_transform (1.6), which legitimately absorbs scale/shear/
+# reflection for cross-instrument registration, this function deliberately
+# fits ONLY rotation+translation and explicitly FORBIDS a reflection fit.
+# Both point sets passed to this function are always LMD-frame measurements
+# of the SAME physical slide (freshly re-measured vs. originally
+# intended/etched) -- a rigid mount-slot change can legitimately produce a
+# large rotation+translation, but a reflection would indicate something
+# seriously wrong (e.g. the slide physically flipped upside down, or a
+# software bug), not a benign geometric fact to accommodate.
+#
+# Implemented via the classic Kabsch algorithm (optimal rotation via SVD of
+# the cross-covariance matrix, with the standard reflection-correction
+# step REMOVED/INVERTED so a reflection is never produced -- see inline
+# comments below for exactly where this differs from textbook Kabsch,
+# which normally corrects for reflection by construction).
+
+
+def fit_rigid_transform(
+    src_points: list[Point], dst_points: list[Point]
+) -> TransformResult:
+    """Fit a 2D rotation+translation-ONLY transform mapping src_points ->
+    dst_points by least squares (Kabsch algorithm), with reflection
+    explicitly and permanently disallowed (plan Section 2.6).
+
+    Unlike fit_affine_transform (1.6), this never recovers scale, shear,
+    or a reflection -- `TransformResult.scale` is always (1.0, 1.0),
+    `shear` is always 0.0, and `flip_detected` is always False (since no
+    reflection is ever fitted, by construction, regardless of the input
+    data).
+
+    Raises ValueError if src_points and dst_points have different lengths,
+    or if either has fewer than 2 points (a rotation+translation fit needs
+    at least 2 point correspondences to be determined).
+    """
+    if len(src_points) != len(dst_points):
+        raise ValueError(
+            "fit_rigid_transform requires src_points and dst_points to "
+            f"have the same length; got {len(src_points)} and "
+            f"{len(dst_points)}."
+        )
+    if len(src_points) < 2:
+        raise ValueError(
+            "fit_rigid_transform requires at least 2 point pairs to "
+            f"determine a rotation+translation fit; got {len(src_points)}."
+        )
+
+    src_xy = _points_to_xy(src_points)
+    dst_xy = _points_to_xy(dst_points)
+
+    src_centroid = src_xy.mean(axis=0)
+    dst_centroid = dst_xy.mean(axis=0)
+
+    src_centered = src_xy - src_centroid
+    dst_centered = dst_xy - dst_centroid
+
+    # Cross-covariance matrix and its SVD (the core of the Kabsch
+    # algorithm): H = src_centered^T @ dst_centered, H = U @ S @ Vt.
+    h = src_centered.T @ dst_centered
+    u, _, vt = np.linalg.svd(h)
+
+    # Optimal rotation (allowing reflection) would be R = Vt^T @ U^T, with
+    # a standard correction (negating the last singular vector) applied
+    # when det(R) < 0 to FORCE a proper rotation instead of a reflection.
+    # That standard correction is exactly what we want here -- it is what
+    # makes this a genuine rotation-only fit rather than a
+    # reflection-permitting one.
+    r = vt.T @ u.T
+    if np.linalg.det(r) < 0:
+        vt_corrected = vt.copy()
+        vt_corrected[-1, :] *= -1
+        r = vt_corrected.T @ u.T
+
+    translation = dst_centroid - r @ src_centroid
+
+    matrix = np.eye(3)
+    matrix[:2, :2] = r
+    matrix[:2, 2] = translation
+
+    rotation = float(np.arctan2(r[1, 0], r[0, 0]))
+
+    return TransformResult(
+        matrix=matrix,
+        scale=(1.0, 1.0),
+        rotation=rotation,
+        shear=0.0,
+        flip_detected=False,
+    )
+
+
+# ---------------------------------------------------------------------------
+# 2.6 identify_missing_fiducial -- fewer-measured-than-intended rescue flow
+# ---------------------------------------------------------------------------
+#
+# REVISED design (see PROGRESS.md for the full discussion): both `measured`
+# and `intended` are always real LMD-frame coordinates -- the freshly
+# re-measured LMD session file and the LMD's own originally-etched file --
+# never two different instruments. So unlike the main cross-instrument
+# correspondence search (1.4, which legitimately needs a full affine fit
+# to absorb scale/shear differences between instruments), this uses
+# fit_rigid_transform (rotation+translation only) for each candidate
+# exclusion's correspondence search, consistent with the rest of Section
+# 2.6's design (both the main rigid-fit comparison and this rescue flow
+# are built around the same "same instrument, same slide, only a rigid
+# repositioning is physically possible" assumption).
+
+
+def _best_rigid_correspondence_residual(a: list[Point], b: list[Point]) -> float:
+    """Brute-force search over all permutations of `a` against `b` (same
+    length), fitting a RIGID (rotation+translation-only, fit_rigid_transform)
+    transform for each permutation and returning the smallest resulting RMS
+    residual.
+
+    This is the rigid-fit analogue of find_best_correspondence (1.4), used
+    throughout identify_missing_fiducial since both point sets here are
+    always LMD-frame measurements of the same physical slide (never two
+    different instruments) -- see the module-level design note above.
+    """
+    best: float | None = None
+    for perm in itertools.permutations(range(len(a))):
+        reordered = [a[i] for i in perm]
+        transform = fit_rigid_transform(reordered, b)
+        _, rms = compute_residuals(transform, reordered, b)
+        if best is None or rms < best:
+            best = rms
+    assert best is not None  # len(a) >= 1 guarantees at least one permutation
+    return best
+
+
+class MissingFiducialResult(NamedTuple):
+    """Result of identify_missing_fiducial (plan Section 2.6).
+
+    `identified` is True iff exactly one candidate exclusion of an
+    intended fiducial was decisively better (by rigid-fit residual) than
+    every other candidate exclusion, judged against a pure-geometry
+    decisiveness threshold (see identify_missing_fiducial's docstring).
+
+    `excluded_intended_index` is the index into the original `intended`
+    list identifying which fiducial is believed missing (meaningful only
+    when `identified` is True).
+
+    `margin` is the gap between the best and second-best candidate
+    exclusions' rigid-fit correspondence residuals (meaningful only when
+    `identified` is True; analogous to CorrespondenceResult.margin).
+    """
+
+    identified: bool
+    excluded_intended_index: int | None
+    margin: float | None
+
+
+def identify_missing_fiducial(
+    measured: list[Point], intended: list[Point], margin_fraction: float
+) -> MissingFiducialResult:
+    """Attempt to identify which single intended fiducial is missing from
+    `measured`, when exactly one fewer fiducial was measured than intended
+    (plan Section 2.6's fiducial-count-mismatch rescue flow).
+
+    For each of the len(intended) candidate exclusions (removing one
+    intended fiducial at a time to match len(measured)), finds the best
+    RIGID-fit correspondence (_best_rigid_correspondence_residual above)
+    between `measured` and that reduced intended set. The exclusion
+    yielding a decisively better residual than every other candidate
+    exclusion identifies the missing fiducial.
+
+    Decisiveness threshold (a pure function of `intended`'s own geometry,
+    no measured data involved -- directly analogous to R_worst_case,
+    Section 1.2.3): for every pair of DIFFERENT candidate exclusions i, j,
+    compute how well the two resulting (len(intended)-1)-point
+    "leave-one-out" shapes can be rigidly fit to each other (best
+    permutation). The smallest such pairwise similarity across all i != j
+    pairs is the worst-case baseline; margin_fraction * that baseline is
+    the threshold the real best-vs-second-best margin must exceed. If two
+    leave-one-out shapes are themselves nearly indistinguishable under a
+    rigid fit, no measurement -- however precise -- could reliably tell
+    those two exclusion stories apart.
+
+    Requires len(measured) == len(intended) - 1 exactly; raises ValueError
+    otherwise (this rescue flow only handles the "exactly one fiducial
+    short" scenario -- the more-measured-than-intended and off-by-more-
+    than-one cases are handled, or hard-failed, elsewhere per Section 2.6).
+
+    If no exclusion is decisive, returns identified=False (the caller
+    treats this as an unrecoverable ambiguous mismatch -- hard fail, no
+    rescue, per Section 2.6).
+    """
+    if len(measured) != len(intended) - 1:
+        raise ValueError(
+            "identify_missing_fiducial requires len(measured) to be "
+            f"exactly one fewer than len(intended); got "
+            f"{len(measured)} measured and {len(intended)} intended."
+        )
+
+    n = len(intended)
+    reduced_sets = [intended[:i] + intended[i + 1 :] for i in range(n)]
+
+    candidate_results = [
+        (_best_rigid_correspondence_residual(measured, reduced_sets[i]), i)
+        for i in range(n)
+    ]
+    candidate_results.sort(key=lambda item: item[0])
+    best_residual, best_excluded_index = candidate_results[0]
+    second_best_residual, _ = candidate_results[1]
+    margin = second_best_residual - best_residual
+
+    # Pure-geometry decisiveness threshold: worst-case (smallest) pairwise
+    # rigid-fit similarity between any two DIFFERENT leave-one-out shapes
+    # of `intended` -- no measured data involved.
+    worst_case_pairwise_similarity: float | None = None
+    for i in range(n):
+        for j in range(n):
+            if i == j:
+                continue
+            similarity = _best_rigid_correspondence_residual(
+                reduced_sets[i], reduced_sets[j]
+            )
+            if (
+                worst_case_pairwise_similarity is None
+                or similarity < worst_case_pairwise_similarity
+            ):
+                worst_case_pairwise_similarity = similarity
+    assert worst_case_pairwise_similarity is not None  # n >= 2 guarantees >=1 pair
+
+    threshold = margin_fraction * worst_case_pairwise_similarity
+
+    if margin <= threshold:
+        return MissingFiducialResult(
+            identified=False, excluded_intended_index=None, margin=None
+        )
+
+    return MissingFiducialResult(
+        identified=True,
+        excluded_intended_index=best_excluded_index,
+        margin=margin,
+    )
+
+
+# ---------------------------------------------------------------------------
 # 1.7 Transform application
 # ---------------------------------------------------------------------------
 

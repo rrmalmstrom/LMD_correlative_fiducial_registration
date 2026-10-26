@@ -24,6 +24,9 @@ from lmd_fiducial_matching.core import (
     TransformResult,
     save_transform,
     load_transform,
+    fit_rigid_transform,
+    identify_missing_fiducial,
+    MissingFiducialResult,
 )
 
 # ---------------------------------------------------------------------------
@@ -1095,4 +1098,235 @@ def test_1_10_failure_path_checklist_ambiguous_correspondence():
             margin_fraction=0.5,
             assume_yes=False,
             prompt_fn=lambda message: True,
+        )
+
+
+# ---------------------------------------------------------------------------
+# 2.6 fit_rigid_transform -- rotation+translation-ONLY fit (no scale, no
+# shear, NO reflection), for the measured-vs-intended check (plan Section
+# 2.6). Unlike fit_affine_transform (1.6), this explicitly rejects a
+# mirror-image fit: both point sets here are LMD-frame measurements of
+# the SAME physical slide, so a flip would itself indicate something
+# seriously wrong (upside-down slide, software bug), not a benign
+# geometric fact to accommodate (plan Section 2.6's design note).
+# ---------------------------------------------------------------------------
+
+
+def _rotation_translation_matrix(theta_degrees: float, tx: float, ty: float):
+    theta = math.radians(theta_degrees)
+    return np.array(
+        [
+            [math.cos(theta), -math.sin(theta), tx],
+            [math.sin(theta), math.cos(theta), ty],
+            [0.0, 0.0, 1.0],
+        ]
+    )
+
+
+def test_fit_rigid_transform_recovers_known_rotation_and_translation_noise_free():
+    matrix = _rotation_translation_matrix(theta_degrees=25.0, tx=1000.0, ty=-500.0)
+    src_xy = _CONSTELLATION_5PT
+    dst_xy = _apply_matrix(matrix, src_xy)
+    src_points = _points_from_xy(src_xy, prefix="FID")
+    dst_points = _points_from_xy(dst_xy, prefix="FID")
+
+    transform = fit_rigid_transform(src_points, dst_points)
+
+    np.testing.assert_allclose(transform.matrix, matrix, atol=1e-6)
+    assert transform.flip_detected is False
+    _, rms = compute_residuals(transform, src_points, dst_points)
+    assert rms == pytest.approx(0.0, abs=1e-6)
+
+
+def test_fit_rigid_transform_recovers_large_legitimate_rotation_translation():
+    """Simulates a slide re-measured in a DIFFERENT physical mount slot
+    (plan Section 2.6's design note): a large rigid shift is perfectly
+    legitimate and must still be recovered with near-zero residual, NOT
+    flagged just because the offset/rotation is large.
+    """
+    matrix = _rotation_translation_matrix(theta_degrees=179.0, tx=50000.0, ty=-30000.0)
+    src_xy = _CONSTELLATION_5PT
+    dst_xy = _apply_matrix(matrix, src_xy)
+    src_points = _points_from_xy(src_xy, prefix="FID")
+    dst_points = _points_from_xy(dst_xy, prefix="FID")
+
+    transform = fit_rigid_transform(src_points, dst_points)
+
+    _, rms = compute_residuals(transform, src_points, dst_points)
+    assert rms == pytest.approx(0.0, abs=1e-6)
+
+
+def test_fit_rigid_transform_does_not_fit_scale_even_if_data_is_scaled():
+    """If the two point sets differ by a SCALE factor (not just rotation+
+    translation), a pure rigid fit cannot perfectly explain the data --
+    confirm the residual is correspondingly large (not silently absorbed
+    via an implicit scale fit), demonstrating this function genuinely
+    only fits rotation+translation, unlike fit_affine_transform.
+    """
+    src_xy = _CONSTELLATION_5PT
+    dst_xy = src_xy * 2.0  # pure uniform scale, no rotation/translation
+
+    src_points = _points_from_xy(src_xy, prefix="FID")
+    dst_points = _points_from_xy(dst_xy, prefix="FID")
+
+    transform = fit_rigid_transform(src_points, dst_points)
+
+    _, rms = compute_residuals(transform, src_points, dst_points)
+    # A 2x scale over a constellation this size cannot be explained by
+    # rotation+translation alone -- residual must be substantial.
+    assert rms > 1000.0
+
+
+def test_fit_rigid_transform_rejects_reflection_even_when_it_would_fit_better():
+    """The defining behavior distinguishing this from fit_affine_transform:
+    given a MIRRORED point set, a reflection-allowing fit could achieve
+    near-zero residual, but fit_rigid_transform must NOT use a reflection
+    -- so a mirrored input should produce a conspicuously large residual,
+    not a deceptively small one (plan Section 2.6: "Reflection is
+    explicitly excluded... here a flip would itself indicate something
+    seriously wrong").
+    """
+    src_xy = _CONSTELLATION_5PT
+    mirrored_xy = src_xy.copy()
+    mirrored_xy[:, 0] *= -1  # reflect across the Y axis
+
+    src_points = _points_from_xy(src_xy, prefix="FID")
+    dst_points = _points_from_xy(mirrored_xy, prefix="FID")
+
+    transform = fit_rigid_transform(src_points, dst_points)
+
+    assert transform.flip_detected is False  # never reports a flip -- none fitted
+    _, rms = compute_residuals(transform, src_points, dst_points)
+    # A true mirror image cannot be well-approximated by any rotation+
+    # translation -- residual must be substantial, not near-zero (which
+    # would indicate reflection was silently permitted).
+    assert rms > 1000.0
+
+
+def test_fit_rigid_transform_raises_clear_error_on_mismatched_lengths():
+    src_points = _points_from_xy(_CONSTELLATION_5PT, prefix="FID")
+    dst_points = _points_from_xy(_CONSTELLATION_5PT[:-1], prefix="FID")
+    with pytest.raises(ValueError, match="same length"):
+        fit_rigid_transform(src_points, dst_points)
+
+
+def test_fit_rigid_transform_raises_clear_error_on_fewer_than_2_points():
+    """A rigid (rotation+translation) fit is underdetermined with fewer
+    than 2 point pairs -- raise a clear error rather than a confusing
+    linear-algebra failure.
+    """
+    src_points = _points_from_xy(_CONSTELLATION_5PT[:1], prefix="FID")
+    dst_points = _points_from_xy(_CONSTELLATION_5PT[:1], prefix="FID")
+    with pytest.raises(ValueError, match="at least 2"):
+        fit_rigid_transform(src_points, dst_points)
+
+
+# ---------------------------------------------------------------------------
+# 2.6 identify_missing_fiducial -- fewer-measured-than-intended rescue flow
+# ---------------------------------------------------------------------------
+#
+# Plan Section 2.6 (REVISED design, see PROGRESS.md for the full discussion):
+# both `measured` and `intended` are always real LMD-frame coordinates (the
+# freshly re-measured LMD session file and the LMD's own originally-etched
+# file) -- NOT two different instruments needing an affine transform. So
+# unlike the main cross-instrument correspondence search (1.4, which uses
+# fit_affine_transform to legitimately absorb scale/shear differences
+# between instruments), this uses fit_rigid_transform (rotation+translation
+# only, 2.6's own rigid-fit machinery) for each candidate exclusion's
+# correspondence search -- consistent with the rest of Section 2.6, which
+# is built entirely around rigid-fit residuals between two LMD-frame
+# measurements of the same physical slide.
+#
+# Decisiveness threshold: for each pair of DIFFERENT candidate exclusions
+# (excluding fiducial i vs. excluding fiducial j), compute how well the two
+# resulting 4-point "leave-one-out" shapes can be rigidly fit to each other
+# (best permutation). This is a PURE function of the 5-point intended
+# geometry alone -- no measured data involved, exactly analogous to
+# R_worst_case (1.2.3). The smallest such pairwise similarity across all
+# i != j pairs is the worst-case baseline; margin_fraction * that baseline
+# is the threshold the real best-vs-second-best margin must clear.
+
+
+def test_identify_missing_fiducial_clean_single_missing_fiducial_case():
+    intended_xy = _CONSTELLATION_5PT
+    intended_points = _points_from_xy(intended_xy, prefix="FID")
+
+    true_missing_index = 3  # m3_40X_cross_center
+    reduced_intended_xy = np.delete(intended_xy, true_missing_index, axis=0)
+
+    # Apply a known RIGID (rotation+translation-only) transform to the
+    # CORRECTLY reduced intended set to build "measured" -- so the correct
+    # exclusion yields a near-zero rigid-fit residual, and every other
+    # (wrong) exclusion must rigidly fit a mismatched 4-point geometry,
+    # which is decisively worse for this real, chiral/asymmetric
+    # constellation (verified numerically: true exclusion gives residual
+    # ~0, best wrong exclusion gives residual ~1090.8, for this specific
+    # transform/constellation).
+    matrix = _rotation_translation_matrix(theta_degrees=12.0, tx=200.0, ty=-80.0)
+    measured_xy = _apply_matrix(matrix, reduced_intended_xy)
+    measured_points = _points_from_xy(measured_xy, prefix="MEAS")
+
+    result = identify_missing_fiducial(
+        measured_points, intended_points, margin_fraction=0.5
+    )
+
+    assert isinstance(result, MissingFiducialResult)
+    assert result.identified is True
+    assert result.excluded_intended_index == true_missing_index
+    assert result.margin == pytest.approx(1090.8071, abs=0.01)
+
+
+def test_identify_missing_fiducial_ambiguous_case_not_identified():
+    """A deliberately near-ambiguous (but NOT perfectly/exactly symmetric,
+    per Section 1.1's chirality requirement on real constellations) 5-point
+    intended layout, where two of the leave-one-out 4-point sub-shapes are
+    genuinely hard to distinguish from each other under a rigid fit.
+
+    Numerically verified (see PROGRESS.md): for this specific layout, the
+    real best-vs-second-best margin when fiducial 0 is truly missing comes
+    out at ~0.1205, essentially equal to the worst-case pairwise
+    leave-one-out similarity (~0.1205) computed from the intended geometry
+    alone -- i.e. the margin barely exceeds, or at a stricter
+    margin_fraction=1.0 fails to exceed, that pure-geometry baseline. Using
+    margin_fraction=1.0 (stricter than the 0.5 default) makes this
+    genuinely-close-but-not-floating-point-noise case correctly register
+    as NOT decisive, avoiding the numerical instability of relying on an
+    exactly-symmetric test layout (where both the margin and the threshold
+    collapse to float-precision noise, making pass/fail essentially random
+    rounding-error luck rather than a meaningful assertion).
+    """
+    near_ambiguous_xy = np.array(
+        [
+            [0.0, 0.0],
+            [10.0, 0.0],
+            [10.0, 10.0],
+            [0.3, 10.0],
+            [5.0, 5.1],
+        ]
+    )
+    intended_points = _points_from_xy(near_ambiguous_xy, prefix="FID")
+    true_missing_index = 0
+    reduced_intended_xy = np.delete(near_ambiguous_xy, true_missing_index, axis=0)
+    measured_points = _points_from_xy(reduced_intended_xy, prefix="MEAS")
+
+    result = identify_missing_fiducial(
+        measured_points, intended_points, margin_fraction=1.0
+    )
+
+    assert result.identified is False
+
+
+def test_identify_missing_fiducial_raises_on_wrong_length_relationship():
+    """identify_missing_fiducial requires len(measured) == len(intended) - 1
+    exactly -- anything else is a caller error (this rescue flow is only
+    for the "exactly one fiducial short" scenario).
+    """
+    intended_points = _points_from_xy(_CONSTELLATION_5PT, prefix="FID")
+    wrong_length_measured = _points_from_xy(
+        _CONSTELLATION_5PT, prefix="MEAS"
+    )  # same length, not one fewer
+
+    with pytest.raises(ValueError, match="exactly one fewer"):
+        identify_missing_fiducial(
+            wrong_length_measured, intended_points, margin_fraction=0.5
         )
