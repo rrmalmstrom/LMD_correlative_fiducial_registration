@@ -1118,3 +1118,106 @@ of the above. NEXT: Phase 2, starting with item 2.1 (YAML config module))
   plan's "Severity -- hard fail by default" paragraph's numbered steps),
   and the more-measured-than-intended immediate-hard-fail path. These
   are the next things to build, continuing the same TDD pattern.
+- **2026-10-26 (continued) -- MAJOR PROJECT-WIDE DESIGN DECISION:
+  `--force` and `--assume-yes` removed entirely from the whole plan and
+  from already-committed Phase 1 code.** This came up while designing
+  `compare_measured_vs_intended`'s severity model and was resolved
+  through a careful, multi-step clarifying conversation (NOT guessed at
+  or assumed) -- the full back-and-forth is worth preserving here since
+  it's a significant behavioral change to already-shipped code.
+
+  **How this was discovered**: while about to implement
+  `compare_measured_vs_intended`, the agent needed to know whether its
+  various failure modes should raise exceptions (never overridable) or
+  return `ComparisonResult(passed=False, ...)` (overridable by a later
+  `--force` flag, per the plan's existing wording "...blocking the final
+  LMD output file unless `--force` is explicitly passed"). Rather than
+  guessing, the agent asked the user directly -- which led to a back-
+  and-forth where the agent initially over-complicated its own questions
+  (conflating multiple distinct scenarios in a single question, prompting
+  the user to push back with "wait a minute, I thought that was what you
+  were asking about, now you're saying this is a third situation" --
+  a fair correction). Working through it scenario-by-scenario eventually
+  surfaced the user's actual, simple, decisive governing principle:
+  **"If things are not perfect the script needs to fail hard and fail
+  fast. That's a fundamental design instruction."**
+
+  **User's own reasoning, direct quote**: "the script is only meant to
+  be run with a human interactively, so --force is not needed for that
+  scenario. All other issues are governed by the notion of fail hard
+  fail fast." This single sentence resolved BOTH `--force` (an override
+  for ANY detected failure) AND `--assume-yes` (an auto-confirm for a
+  non-interactive/scripted run) at once, since neither's original
+  justification (unattended/scripted operation) applies to a tool that
+  is only ever run interactively.
+
+  **Verification before acting, not just agreement**: when the user
+  asked "are you sure this wasn't added just to get through testing?",
+  the agent actually checked rather than asserting an answer -- searched
+  the original background document (confirmed: no mention of
+  `assume_yes`/`--force` there at all) and confirmed the ALREADY-BUILT
+  test suite uses a completely separate, proper mechanism for testing
+  prompts (`prompt_fn` dependency injection, explicitly noted in the
+  plan's own 1.5 acceptance criteria: "Stdin/prompt is mocked/injected,
+  not read from real stdin in tests") -- so `--assume-yes` was never a
+  testing shortcut; it was a real, deliberate (now-obsolete) design
+  decision for real non-interactive production runs, present in the plan
+  since before this session.
+
+  **Scope confirmed explicitly, not assumed**: the agent found and
+  listed ALL 4 locations `--force` appeared in the plan (Sections 1.2,
+  2.6, 2.7, 3.6) and explained concretely what `--force` would do in
+  each one (always boiling down to "write the output file anyway despite
+  a detected problem") BEFORE asking for a go/no-go on removing all 4 --
+  rather than removing just the one relevant to the immediate task
+  (2.6) and leaving the other 3 as a latent inconsistency.
+
+  **Code changes (not just plan-document wording)**: `--assume-yes`
+  removal required a REAL change to already-committed, already-tested
+  Phase 1 code: `resolve_fiducial_correspondence`'s `assume_yes: bool =
+  False` parameter was REMOVED ENTIRELY (not just deprecated) --
+  `prompt_fn` is now unconditionally required whenever the non-
+  positional-order confirmation branch is reached (raises `ValueError`
+  immediately if not provided, same as before, but now with no
+  `assume_yes=True` escape hatch at all). The dedicated test
+  `test_resolve_fiducial_correspondence_assume_yes_skips_prompt_but_warns`
+  was DELETED (not adapted -- the behavior it tested no longer exists).
+  Five other existing tests had their now-meaningless `assume_yes=False`
+  keyword argument removed (no logic changes, since `False` was already
+  the only supported value in every passing test). `ResolvedCorrespondence.warnings`
+  is now ALWAYS an empty list in practice (its only populating code path,
+  the assume-yes auto-proceed branch, no longer exists) -- the field
+  itself was deliberately KEPT (not removed) since it's still
+  structurally useful (a `QCResult`-renderable list of strings, per plan
+  Section 2.4) for any FUTURE non-blocking warning this function might
+  need to report, and removing+re-adding a NamedTuple field later is
+  more disruptive than leaving an currently-always-empty one in place;
+  its docstring was updated to explain this clearly.
+
+  **Plan document updated in all 4 locations**: Section 1.2 (step 2 of
+  the verification flow -- now says "require interactive confirmation"
+  instead of describing a non-interactive auto-proceed branch), Section
+  1.5 (`resolve_fiducial_correspondence`'s signature and acceptance
+  criteria -- `assume_yes` parameter removed, "assume-yes-skips-prompt-
+  but-warns" acceptance-criterion bullet replaced with "prompt-required-
+  raises-if-not-provided"), Section 2.6 (both the missing-fiducial-rescue
+  prompt paragraph AND the "Severity" paragraph, now titled "always hard
+  fail, no override" -- explicitly states "`--force` does not exist
+  anywhere in this tool"), and Section 2.7 (the CLI flags list --
+  `--assume-yes`/`--force` bullet removed entirely, replaced with an
+  explicit note that no such flags exist and every failure unconditionally
+  stops the run). **Section 3.6's own `--force` reference still needs
+  the same treatment** (not yet done as of this entry -- continuing
+  immediately after this commit).
+
+  Full suite re-verified green after the code change: 130/130 (131 - 1,
+  since the dedicated assume_yes test was deleted outright, not
+  replaced 1-for-1); `black --check` clean.
+
+  **General lesson reinforced**: a plan-document detail (`--force`)
+  that predates the current session's explicit governing principles can
+  still be a real, undiscovered inconsistency -- it takes an active,
+  skeptical re-read against those principles (prompted here by the user
+  asking "why are we doing this a second time?" and "how would --force
+  be used in these cases?") to surface it, not just trusting that
+  earlier plan text was already fully reviewed for consistency.

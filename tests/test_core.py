@@ -672,9 +672,11 @@ def test_find_best_correspondence_raises_on_mismatched_lengths():
 # resolve_fiducial_correspondence wires together: find_best_correspondence
 # (1.4) -> margin-vs-R_worst_case decisiveness gate (hard fail if ambiguous)
 # -> if best assignment disagrees with naive positional order (0,1,...,n-1)
-# but passes the margin gate, require confirmation (prompt_fn, or
-# assume_yes+warn) -> otherwise proceed silently. All real m0-m4
-# constellation geometry, per the project's established fixture convention.
+# but passes the margin gate, require interactive confirmation via
+# prompt_fn (REQUIRED -- this tool is only ever run interactively, no
+# --assume-yes auto-confirm path exists) -> otherwise proceed silently.
+# All real m0-m4 constellation geometry, per the project's established
+# fixture convention.
 
 _MARGIN_FRACTION = 0.5  # arbitrary test value, matches the config example's
 # documented placeholder default; this is a dimensionless geometry
@@ -711,7 +713,6 @@ def test_resolve_fiducial_correspondence_fully_agreeing_silent_pass():
         candidate_points,
         reference_points,
         margin_fraction=_MARGIN_FRACTION,
-        assume_yes=False,
         prompt_fn=_prompt_should_not_be_called,
     )
 
@@ -740,7 +741,6 @@ def test_resolve_fiducial_correspondence_hard_fails_on_ambiguous_margin():
             candidate_points,
             reference_points,
             margin_fraction=_MARGIN_FRACTION,
-            assume_yes=False,
             prompt_fn=lambda message: True,
         )
 
@@ -767,7 +767,6 @@ def test_resolve_fiducial_correspondence_prompt_called_and_confirmed():
         candidate_points,
         reference_points,
         margin_fraction=_MARGIN_FRACTION,
-        assume_yes=False,
         prompt_fn=_prompt_confirm_yes,
     )
 
@@ -797,40 +796,18 @@ def test_resolve_fiducial_correspondence_prompt_called_and_declined_raises():
             candidate_points,
             reference_points,
             margin_fraction=_MARGIN_FRACTION,
-            assume_yes=False,
             prompt_fn=_prompt_confirm_no,
         )
 
 
-def test_resolve_fiducial_correspondence_assume_yes_skips_prompt_but_warns():
-    matrix = _similarity_matrix(1.5, 10.0, 20.0, 30.0)
-    transformed_xy = _apply_matrix(matrix, _CONSTELLATION_5PT)
-    scrambled_xy = transformed_xy.copy()
-    scrambled_xy[[0, 1]] = scrambled_xy[[1, 0]]
-    candidate_points = _points_from_xy(scrambled_xy, prefix="CAND")
-    reference_points = _points_from_xy(_CONSTELLATION_5PT, prefix="FID")
-
-    def _prompt_should_not_be_called(message):
-        raise AssertionError("prompt_fn should not be called when assume_yes=True")
-
-    result = resolve_fiducial_correspondence(
-        candidate_points,
-        reference_points,
-        margin_fraction=_MARGIN_FRACTION,
-        assume_yes=True,
-        prompt_fn=_prompt_should_not_be_called,
-    )
-
-    assert result.correspondence.best_assignment != (0, 1, 2, 3, 4)
-    assert len(result.warnings) == 1
-    assert isinstance(result.warnings[0], str) and len(result.warnings[0]) > 0
-
-
 def test_resolve_fiducial_correspondence_raises_if_prompt_needed_but_not_provided():
-    # If the non-positional-order confirmation branch is actually reached
-    # but no prompt_fn was supplied and assume_yes=False, this is a
-    # programmer error (caller forgot to wire up a way to ask) -- raise
-    # immediately and clearly, never silently default to yes or no.
+    # REVISED: this tool is only ever run interactively (no --assume-yes
+    # auto-confirm path exists, per the project's "fail hard, fail fast,
+    # no overrides" design principle -- see PROGRESS.md). If the non-
+    # positional-order confirmation branch is actually reached but no
+    # prompt_fn was supplied, this is a programmer error (caller forgot to
+    # wire up a way to ask) -- raise immediately and clearly, never
+    # silently default to yes or no.
     matrix = _similarity_matrix(1.5, 10.0, 20.0, 30.0)
     transformed_xy = _apply_matrix(matrix, _CONSTELLATION_5PT)
     scrambled_xy = transformed_xy.copy()
@@ -843,7 +820,6 @@ def test_resolve_fiducial_correspondence_raises_if_prompt_needed_but_not_provide
             candidate_points,
             reference_points,
             margin_fraction=_MARGIN_FRACTION,
-            assume_yes=False,
             prompt_fn=None,
         )
 
@@ -1098,7 +1074,6 @@ def test_1_10_failure_path_checklist_ambiguous_correspondence():
             candidate_points,
             reference_points,
             margin_fraction=0.5,
-            assume_yes=False,
             prompt_fn=lambda message: True,
         )
 
