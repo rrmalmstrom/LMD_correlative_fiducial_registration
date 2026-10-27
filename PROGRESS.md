@@ -50,7 +50,9 @@ document itself was found and corrected. Read these Notes before touching
 **PHASE 2: IN PROGRESS.** Items 2.1 (config.py), 2.3+2.4+2.2 (parsers.py),
 2.5 (writer.py) are DONE. Item 2.6 is IN PROGRESS (see the checklist entry
 and the 2026-10-26 Notes entry below for full detail) -- full suite
-128/128 green at last check. NOTE on sequencing: 2.3 (PALMRobo parser) and
+130/130 green at last check (2026-10-27, after the --force/--assume-yes
+removal commit below, which deleted one test outright). NOTE on
+sequencing: 2.3 (PALMRobo parser) and
 2.4 (generic CSV parser) were deliberately built BEFORE 2.2 (instrument
 registry), per explicit user direction, even though the plan lists 2.2
 first -- registry dispatch isn't meaningfully testable without real
@@ -86,16 +88,38 @@ rewritten accordingly.
 **NEXT: finish item 2.6** -- `fit_rigid_transform`,
 `identify_missing_fiducial` (+ `MissingFiducialResult`), and
 `find_best_rigid_correspondence` (+ `RigidCorrespondenceResult`) are
-DONE in core.py with full test coverage (131/131 full suite). STILL TO
+DONE in core.py with full test coverage (130/130 full suite, verified
+2026-10-27 -- note the --force/--assume-yes removal below deleted one
+test, so the suite count DROPPED from 131 to 130 after that commit; this
+is expected, not a regression). STILL TO
 BUILD: the
 more-measured-than-intended immediate-hard-fail path, and the main
-orchestrating `compare_measured_vs_intended` function (NamedTuple:
-`passed: bool`, `resolved_correspondence`, `rigid_residual: float`,
-`message: str`) that ties together count-mismatch handling (including
-the rescue flow via `identify_missing_fiducial`), correspondence
-resolution, the rigid-fit comparison, and the `rigid_residual_threshold`
-check -- see plan Section 2.6's "Severity -- hard fail by default"
-paragraph for the exact step-by-step order. This item has no dedicated
+orchestrating `compare_measured_vs_intended` function that ties together
+count-mismatch handling (including the rescue flow via
+`identify_missing_fiducial`), correspondence resolution, the rigid-fit
+comparison, and the `rigid_residual_threshold` check -- see plan Section
+2.6's "Severity -- hard fail by default" paragraph for the exact
+step-by-step order.
+**DESIGN DECISION MADE BUT NOT YET IMPLEMENTED (decide this before
+writing any code/tests for `compare_measured_vs_intended`, so you don't
+have to re-derive it):** following the SAME pattern already established
+by `resolve_fiducial_correspondence` (Section 1.5) -- return a
+`ComparisonResult` NamedTuple ONLY on success, and `raise` (never return
+a `passed=False` sentinel) on every failure path: count-mismatch that
+isn't a clean rescuable "exactly one missing, decisively identified"
+case, ambiguous correspondence, decline at the interactive confirmation
+prompt, and residual-over-threshold all raise `RuntimeError` (or
+`ValueError` for pure input-shape problems, consistent with existing
+functions in core.py). This is consistent with the project's
+"fail hard, fail fast, no overrides" principle (see 2026-10-26 Notes
+entry below) -- there is no scenario where the orchestrator should
+return normally with `passed=False`; if it returns, it passed. Suggested
+`ComparisonResult` fields (NOT yet written in code -- finalize exact
+names/types during TDD): `resolved_correspondence` (the
+`RigidCorrespondenceResult` or similar used), `transform` (the fitted
+`TransformResult`), `residual: float`, and `missing_fiducial_excluded:
+int | None` (set when the rescue flow via `identify_missing_fiducial`
+fired). This item has no dedicated
 module yet -- it currently lives in `core.py`, following
 `fit_rigid_transform`/`identify_missing_fiducial`. Proceed with the same
 TDD pattern (write failing test first, then implement) through the rest
@@ -541,7 +565,11 @@ of the above. NEXT: Phase 2, starting with item 2.1 (YAML config module))
       `fit_rigid_transform`, `identify_missing_fiducial` +
       `MissingFiducialResult`, and `find_best_rigid_correspondence` +
       `RigidCorrespondenceResult` (all core.py), all with full TDD test
-      coverage (131/131 full suite). `find_best_rigid_correspondence` is
+      coverage (131/131 full suite at the time these were built; a LATER
+      commit removed `--force`/`--assume-yes` project-wide and deleted one
+      test outright, so the CURRENT full suite count is 130/130 -- see the
+      2026-10-26 "Remove --force/--assume-yes" Notes entry below; this is
+      expected, not a regression). `find_best_rigid_correspondence` is
       structurally identical to the existing `find_best_correspondence`
       (1.4)/`CorrespondenceResult` but scores every candidate permutation
       with `fit_rigid_transform` instead of `fit_affine_transform` -- this
@@ -1206,9 +1234,13 @@ of the above. NEXT: Phase 2, starting with item 2.1 (YAML config module))
   anywhere in this tool"), and Section 2.7 (the CLI flags list --
   `--assume-yes`/`--force` bullet removed entirely, replaced with an
   explicit note that no such flags exist and every failure unconditionally
-  stops the run). **Section 3.6's own `--force` reference still needs
-  the same treatment** (not yet done as of this entry -- continuing
-  immediately after this commit).
+  stops the run). Section 3.6's own `--force` reference received the
+  same treatment in the immediately following commit (`bbe71e9`, "Complete
+  --force removal: Section 3.6 QC aggregation") -- it now says the
+  aggregation step "unconditionally blocks file writing... no override
+  mechanism of any kind." **All 5 locations are now fully consistent;
+  `--force`/`--assume-yes` do not exist anywhere in the plan or codebase
+  as of this entry.**
 
   Full suite re-verified green after the code change: 130/130 (131 - 1,
   since the dedicated assume_yes test was deleted outright, not
@@ -1221,3 +1253,44 @@ of the above. NEXT: Phase 2, starting with item 2.1 (YAML config module))
   asking "why are we doing this a second time?" and "how would --force
   be used in these cases?") to surface it, not just trusting that
   earlier plan text was already fully reviewed for consistency.
+
+- **2026-10-27 -- `compare_measured_vs_intended` return-type design
+  decision made, NOT YET IMPLEMENTED (no code or tests written for this
+  function yet -- this is a pure planning note for whoever picks this up
+  next).** Having just finished removing `--force`/`--assume-yes`
+  project-wide (see entry above), the agent asked the user how
+  `compare_measured_vs_intended` should report failure: raise on every
+  failure path (fully consistent with the new "fail hard, fail fast, no
+  overrides" principle and with the already-shipped
+  `resolve_fiducial_correspondence` pattern), or return some
+  `ComparisonResult(passed=False, ...)` sentinel for the caller to check.
+  The user's answer was "I have no idea" -- a clear signal this is a
+  pure implementation detail with no remaining open design question, not
+  something requiring further discussion. The agent therefore decided
+  (not guessed without basis -- reasoned from existing, already-approved
+  precedent) to follow the EXACT pattern `resolve_fiducial_correspondence`
+  already established: `compare_measured_vs_intended` returns a
+  `ComparisonResult` NamedTuple ONLY on success; every failure path
+  (ambiguous correspondence, decisive-but-declined interactive
+  confirmation, more-measured-than-intended, an
+  `identify_missing_fiducial`-rescue that itself fails to identify a
+  decisive single missing fiducial, and residual-over-
+  `rigid_residual_threshold`) raises an exception (`RuntimeError` for
+  judgment-call/threshold failures, `ValueError` for pure input-shape
+  problems -- consistent with the error-type conventions already used
+  elsewhere in core.py) instead of returning a `passed=False` value.
+  There is therefore no real `passed: bool` field needed on the result
+  object in practice (if the function returns at all, it passed) -- the
+  plan's own existing draft field list for this NamedTuple predates the
+  `--force` removal and should be revisited/simplified during TDD rather
+  than implemented as originally drafted. Suggested (NOT final --
+  finalize exact field names/types test-first) `ComparisonResult`
+  fields: `resolved_correspondence` (the `RigidCorrespondenceResult`
+  used), `transform` (the fitted `TransformResult`), `residual: float`,
+  and `missing_fiducial_excluded: int | None` (set only when the
+  `identify_missing_fiducial` rescue flow fired and succeeded). This
+  note exists specifically so the next agent does not have to re-ask the
+  user this exact question or re-derive the answer from scratch --
+  proceed straight to TDD (write a failing test for the first, simplest
+  case -- e.g. clean exact-count match, decisive correspondence, residual
+  comfortably under threshold -- first) using this design.
