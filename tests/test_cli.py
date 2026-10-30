@@ -242,3 +242,52 @@ def test_run_registration_raises_immediately_on_duplicate_target_name(tmp_path):
             prompt_fn=lambda message: True,
         )
     assert not output_path.exists()
+
+
+# ---------------------------------------------------------------------------
+# 2.8 Phase 2 integration test -- literal plan scenario: synthetic PALMRobo
+# fiducials-only fixture + synthetic generic-CSV instrument fixture
+# (matching fiducials in correct position plus a few target points).
+# ---------------------------------------------------------------------------
+
+
+def test_phase_2_integration_palmrobo_lmd_fiducials_plus_generic_csv_instrument(
+    tmp_path,
+):
+    """Uses the EXISTING generic_instrument.csv fixture as-is (5 fiducials
+    + 2 ROI targets) alongside a matching PALMRobo-format LMD fiducial
+    file whose 5 fiducial positions are IDENTICAL to generic_instrument.csv's
+    FID0-FID4 -- so the expected transform is (near-)identity and target
+    positions should pass through essentially unchanged. This directly
+    matches plan Section 4.3 item 2.8's literal acceptance criteria.
+    """
+    lmd_fiducials_path = FIXTURES_DIR / "palmrobo_matching_generic_instrument.txt"
+    intended_fiducials_path = tmp_path / "intended.txt"
+    intended_fiducials_path.write_text(lmd_fiducials_path.read_text())
+    instrument_path = FIXTURES_DIR / "generic_instrument.csv"
+    config_path = _write_config(tmp_path)
+    output_path = tmp_path / "output.txt"
+
+    run_registration(
+        lmd_fiducials_path=lmd_fiducials_path,
+        instrument_path=instrument_path,
+        instrument_type="generic_csv",
+        intended_fiducials_path=intended_fiducials_path,
+        config_path=config_path,
+        output_path=output_path,
+        target_radius=15,
+        prompt_fn=lambda message: True,
+    )
+
+    assert output_path.exists()
+    output_points = parse_palmrobo(output_path)
+    assert len(output_points) == 7  # 5 fiducials + 2 targets
+
+    target_points = {p.name: p for p in output_points if p.name.startswith("ROI_")}
+    assert set(target_points.keys()) == {"ROI_1", "ROI_2"}
+    # Identity-like transform (fiducials match exactly) -- target positions
+    # should match the instrument file's own coordinates closely.
+    assert target_points["ROI_1"].x == pytest.approx(13.0, abs=0.5)
+    assert target_points["ROI_1"].y == pytest.approx(26.0, abs=0.5)
+    assert target_points["ROI_2"].x == pytest.approx(14.0, abs=0.5)
+    assert target_points["ROI_2"].y == pytest.approx(27.5, abs=0.5)

@@ -114,13 +114,13 @@ document itself was found and corrected. Read these Notes before touching
 `core.py` further -- they explain WHY several things look the way they do.)
 
 **PHASE 2: IN PROGRESS.** Items 2.1 (config.py), 2.3+2.4+2.2 (parsers.py),
-2.5 (writer.py), 2.6 (measured-vs-intended check), and 2.7 (CLI entry
-point, lmd-register) are DONE. Full suite 144/144 green at last check
-(2026-10-30, same session -- see the dedicated 2026-10-30 Notes entries
-below, and the "PLACEHOLDER / NOT-YET-CALIBRATED THRESHOLDS" callout
-further down, for full detail). **NEXT: item 2.8 (Phase 2 integration
-tests), then 2.9 (lmd-preview-qc entry point).** NOTE on sequencing: 2.3
-(PALMRobo parser) and
+2.5 (writer.py), 2.6 (measured-vs-intended check), 2.7 (CLI entry point,
+lmd-register), and 2.8 (Phase 2 integration tests) are DONE. Full suite
+145/145 green at last check (2026-10-30, same session -- see the
+dedicated 2026-10-30 Notes entries below, and the "PLACEHOLDER /
+NOT-YET-CALIBRATED THRESHOLDS" callout further down, for full detail).
+**NEXT: item 2.9 (lmd-preview-qc entry point) -- the last item in
+Phase 2.** NOTE on sequencing: 2.3 (PALMRobo parser) and
 2.4 (generic CSV parser) were deliberately built BEFORE 2.2 (instrument
 registry), per explicit user direction, even though the plan lists 2.2
 first -- registry dispatch isn't meaningfully testable without real
@@ -682,7 +682,21 @@ of the above. NEXT: Phase 2, starting with item 2.1 (YAML config module))
       coordinates against independently-computed expected values via a
       separately-constructed inverse transform), and a duplicate-name
       early-hard-fail test. Full suite: 144/144 passing; black formatted.
-- [ ] 2.8 Phase 2 integration tests
+- [x] 2.8 Phase 2 integration tests — DONE (2026-10-30, same session as
+      2.6/2.7). Added `tests/fixtures/palmrobo_matching_generic_instrument.txt`
+      (a PALMRobo-format LMD fiducial file whose 5 fiducial positions are
+      IDENTICAL to the existing `generic_instrument.csv` fixture's own
+      FID0-FID4 coordinates) plus one new test in tests/test_cli.py,
+      `test_phase_2_integration_palmrobo_lmd_fiducials_plus_generic_csv_instrument`,
+      matching the plan's literal 2.8 scenario: synthetic PALMRobo
+      fiducials-only LMD file + synthetic generic-CSV instrument file
+      (matching fiducials in correct position plus target points) ->
+      confirms the output file is produced, is parseable by
+      `parse_palmrobo`, and target positions match expected (near-
+      identity-transform) coordinates within tolerance. Passed on first
+      run (the underlying `run_registration` orchestration from 2.7
+      already covers this path generically). Full suite: 145/145
+      passing; `black .` reported no changes needed.
 - [ ] 2.9 Early preview QC entry point (lmd-preview-qc)
 
 ## Phase 3 — Automated quality control layer

@@ -1,0 +1,25 @@
+PALMRobo Elements
+Version:	V 4.9.0.0
+Date, Time :	19.10.2026	11:04:23
+
+MICROMETER
+Elements :
+
+Type	Color	Thickness	No	Laser function	CutShot	Area	Z	Well	Objective	Comment	Coordinates	
+
+Dot	blue	11	3	LPC	0,0	0.000	6612	manual	63x - LD Plan-Neofluar 63x/0.75 Korr M27	FID0	
+.	10.0,20.0
+
+Dot	blue	11	15	LPC	0,0	0.000	6612	manual	63x - LD Plan-Neofluar 63x/0.75 Korr M27	FID1	
+.	15.0,25.0
+
+Dot	blue	11	27	LPC	0,0	0.000	6612	manual	63x - LD Plan-Neofluar 63x/0.75 Korr M27	FID2	
+.	12.0,30.0
+
+Dot	blue	11	39	LPC	0,0	0.000	6620	manual	63x - LD Plan-Neofluar 63x/0.75 Korr M27	FID3	
+.	8.0,22.0
+
+Dot	blue	11	51	LPC	0,0	0.000	6603	manual	63x - LD Plan-Neofluar 63x/0.75 Korr M27	FID4	
+.	11.5,24.0
+
+
