@@ -29,6 +29,8 @@ from lmd_fiducial_matching.core import (
     MissingFiducialResult,
     find_best_rigid_correspondence,
     RigidCorrespondenceResult,
+    compare_measured_vs_intended,
+    ComparisonResult,
 )
 
 # ---------------------------------------------------------------------------
@@ -1386,3 +1388,150 @@ def test_find_best_rigid_correspondence_raises_on_mismatched_lengths():
     reference_points = _points_from_xy(_CONSTELLATION_5PT[:-1], prefix="FID")
     with pytest.raises(ValueError, match="same length"):
         find_best_rigid_correspondence(candidate_points, reference_points)
+
+
+# ---------------------------------------------------------------------------
+# 2.6 compare_measured_vs_intended -- the main orchestrating check.
+# Thin orchestrator only: reuses find_best_rigid_correspondence,
+# identify_missing_fiducial, fit_rigid_transform, compute_residuals,
+# compute_r_worst_case -- no new matching/fitting math here.
+# Per PROGRESS.md's documented design decision: returns a ComparisonResult
+# ONLY on success; every failure path raises (no passed=False sentinel).
+# ---------------------------------------------------------------------------
+
+
+def test_compare_measured_vs_intended_clean_pass_equal_counts():
+    """Equal fiducial counts, correct order, small rigid shift (simulating
+    a normal remount) -- should pass cleanly and return a ComparisonResult.
+    """
+    intended_points = _points_from_xy(_CONSTELLATION_5PT, prefix="FID")
+    matrix = _rotation_translation_matrix(theta_degrees=3.0, tx=50.0, ty=-20.0)
+    measured_xy = _apply_matrix(matrix, _CONSTELLATION_5PT)
+    measured_points = _points_from_xy(measured_xy, prefix="MEAS")
+
+    result = compare_measured_vs_intended(
+        measured_points,
+        intended_points,
+        margin_fraction=0.5,
+        rigid_residual_threshold=1.0,
+        prompt_fn=None,
+    )
+
+    assert isinstance(result, ComparisonResult)
+    assert result.residual == pytest.approx(0.0, abs=1e-6)
+    assert result.missing_fiducial_excluded is None
+
+
+def test_compare_measured_vs_intended_more_measured_than_intended_hard_fails():
+    """More measured fiducials than intended has no plausible benign
+    explanation -- must hard-fail immediately, with no rescue attempted
+    (plan Section 2.6).
+    """
+    intended_points = _points_from_xy(_CONSTELLATION_5PT[:-1], prefix="FID")  # 4
+    measured_points = _points_from_xy(_CONSTELLATION_5PT, prefix="MEAS")  # 5
+
+    with pytest.raises(RuntimeError, match="exceeds"):
+        compare_measured_vs_intended(
+            measured_points,
+            intended_points,
+            margin_fraction=0.5,
+            rigid_residual_threshold=1.0,
+            prompt_fn=None,
+        )
+
+
+def test_compare_measured_vs_intended_ambiguous_correspondence_hard_fails():
+    """A symmetric (square) intended layout is ambiguous under a rigid fit
+    too (rotational symmetry) -- the margin must not decisively clear the
+    threshold, so this must hard-fail rather than silently pick a
+    correspondence.
+    """
+    square_xy = np.array([[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]])
+    intended_points = _points_from_xy(square_xy, prefix="FID")
+    measured_points = _points_from_xy(square_xy, prefix="MEAS")
+
+    with pytest.raises(RuntimeError, match="[Aa]mbiguous|margin|decisive"):
+        compare_measured_vs_intended(
+            measured_points,
+            intended_points,
+            margin_fraction=0.5,
+            rigid_residual_threshold=1.0,
+            prompt_fn=None,
+        )
+
+
+def test_compare_measured_vs_intended_excessive_residual_hard_fails():
+    """Correspondence is decisive (correct order, clearly chiral real
+    constellation), but one measured point has a small non-rigid
+    perturbation injected (simulating a damaged/shifted fiducial) --
+    the resulting residual should exceed a deliberately strict threshold
+    and hard-fail, even though correspondence itself was never in doubt.
+    """
+    intended_points = _points_from_xy(_CONSTELLATION_5PT, prefix="FID")
+    matrix = _rotation_translation_matrix(theta_degrees=3.0, tx=50.0, ty=-20.0)
+    measured_xy = _apply_matrix(matrix, _CONSTELLATION_5PT)
+    # Perturb one point non-rigidly (small shift, breaks a perfect rigid fit).
+    measured_xy[2] += np.array([20.0, -15.0])
+    measured_points = _points_from_xy(measured_xy, prefix="MEAS")
+
+    with pytest.raises(RuntimeError, match="residual"):
+        compare_measured_vs_intended(
+            measured_points,
+            intended_points,
+            margin_fraction=0.5,
+            rigid_residual_threshold=1.0,
+            prompt_fn=None,
+        )
+
+
+def _missing_fiducial_scenario():
+    """Shared scenario (same as identify_missing_fiducial's own clean test):
+    fiducial index 3 truly missing, known rigid transform applied -- gives
+    a near-zero residual after the correct exclusion.
+    """
+    intended_xy = _CONSTELLATION_5PT
+    intended_points = _points_from_xy(intended_xy, prefix="FID")
+    true_missing_index = 3
+    reduced_intended_xy = np.delete(intended_xy, true_missing_index, axis=0)
+    matrix = _rotation_translation_matrix(theta_degrees=12.0, tx=200.0, ty=-80.0)
+    measured_xy = _apply_matrix(matrix, reduced_intended_xy)
+    measured_points = _points_from_xy(measured_xy, prefix="MEAS")
+    return measured_points, intended_points, true_missing_index
+
+
+def test_compare_measured_vs_intended_missing_fiducial_rescue_confirmed():
+    measured_points, intended_points, true_missing_index = _missing_fiducial_scenario()
+
+    prompt_calls = []
+
+    def _prompt_confirm_yes(message):
+        prompt_calls.append(message)
+        return True
+
+    result = compare_measured_vs_intended(
+        measured_points,
+        intended_points,
+        margin_fraction=0.5,
+        rigid_residual_threshold=1.0,
+        prompt_fn=_prompt_confirm_yes,
+    )
+
+    assert len(prompt_calls) == 1
+    assert result.missing_fiducial_excluded == true_missing_index
+    assert result.residual == pytest.approx(0.0, abs=1e-6)
+
+
+def test_compare_measured_vs_intended_missing_fiducial_rescue_declined_raises():
+    measured_points, intended_points, _ = _missing_fiducial_scenario()
+
+    def _prompt_confirm_no(message):
+        return False
+
+    with pytest.raises(RuntimeError, match="[Dd]eclined|confirm|abort"):
+        compare_measured_vs_intended(
+            measured_points,
+            intended_points,
+            margin_fraction=0.5,
+            rigid_residual_threshold=1.0,
+            prompt_fn=_prompt_confirm_no,
+        )

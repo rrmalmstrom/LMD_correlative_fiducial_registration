@@ -24,6 +24,72 @@ This file tracks implementation progress against the plan at
 6. This repo IS a git repo (`git init` already run, first commits made).
    Commit after each logical TDD unit completes with passing tests.
 
+**PLACEHOLDER / NOT-YET-CALIBRATED THRESHOLDS -- READ THIS BEFORE REAL USE:**
+This tool is NOT yet safe to use on real slides/instruments until every
+value below is replaced with a real, data-derived number. Every one of
+these is currently an arbitrary placeholder chosen only to make a
+specific test pass/fail deterministically -- NONE of them represent a
+real measured instrument capability, real LMD repeatability, or any
+other empirical quantity. See plan Section 5 ("Open questions / items
+still needing real-world data") for the authoritative list and the
+reasoning behind each. Summary, so this is impossible to miss during a
+future resumption of work:
+- `residual_rms_threshold` (config, used by Phase 3's not-yet-built
+  `check_residuals`, 3.1) -- needs real instrument noise/repeatability
+  data. NOT YET SET to any real value anywhere.
+- `tolerance_fraction` (config, Phase 3's `check_loo_cv`, 3.2) -- default
+  placeholder 1.0; needs real-world validation against actual target
+  sizes/LMD cutting precision.
+- `scale_range` / `rotation_range` / `shear_range` (config, Phase 3's
+  `check_transform_sanity`, 3.3) -- placeholder sanity bounds; not yet
+  tied to any real instrument's expected behavior.
+- `margin_fraction` (config; used by BOTH `resolve_fiducial_correspondence`
+  (1.5) AND `compare_measured_vs_intended` (2.6), via `compute_r_worst_case`
+  and the pairwise-leave-one-out analogue in `identify_missing_fiducial`)
+  -- this is the ONE threshold in the whole plan argued (Section 1.2.3) to
+  NOT need real instrument noise data, since it's a pure fraction of a
+  geometry-only quantity (`R_worst_case`). Still, the fraction itself
+  (e.g. 0.5, or 1.0 used in one stricter test this session) is an
+  arbitrary placeholder -- it has never been validated against a real
+  constellation's actual achieved margins in practice.
+- `bounds_expansion_factor` (config placeholder 1.25, Phase 3's not-yet-
+  built `check_bounds`, 3.5) -- arbitrary 25%-beyond-fiducials margin, not
+  yet validated.
+- `rigid_residual_threshold` (config; used by `compare_measured_vs_intended`,
+  2.6) -- **used throughout this session's new tests as the arbitrary
+  value `1.0`**, chosen only to make specific pass/fail test scenarios
+  deterministic (e.g. a deliberately-injected 20-25 unit perturbation
+  needed to clearly exceed it, while a clean noise-free rigid-shift case
+  needed to clearly stay under it). This is NOT a real session-to-session
+  LMD repeatability number -- per plan Section 5 item 6, that requires
+  real data on how much residual remains after optimal rotation+
+  translation alignment across repeated normal remounts (possibly across
+  different mount slots), which does not exist yet.
+- `max_condition_number` (config, Phase 3's not-yet-built
+  `check_geometry_degeneracy`, 3.4) -- placeholder `1.0e+6`; not yet
+  validated against the real constellation's actual condition numbers at
+  realistic noise levels.
+- `--target-radius` (CLI arg default 15, used by Phase 3's `check_loo_cv`)
+  -- a plan-documented default, but still just a placeholder "typical"
+  dissection target size; real operators will need to supply their own
+  real value per-run, and the default itself has not been validated
+  against any real target.
+- **Real fiducial constellation geometry**: all tests (including every
+  test added this session) use the REAL m0-m4 pixel coordinates from
+  `simplifed_PALM_import:export_format.txt`, but this is still only a
+  SAMPLE etched layout, not necessarily the final production constellation
+  design -- confirm the final physical design before relying on any
+  margin/threshold numbers computed from it (e.g. the specific
+  `R_worst_case ~= 840.85` or the `~1090.8` missing-fiducial margin cited
+  in the 2026-10-26 Notes entries below are properties of THIS SPECIFIC
+  sample layout, not a guarantee about the real production slide design).
+- **PALMRobo file encoding** (Section 2.5/5 item 4) -- still unconfirmed
+  whether real exports are UTF-8, cp1252, or plain ASCII; parser currently
+  guesses UTF-8-first/cp1252-fallback.
+Bottom line: every test in this suite proves the CODE'S LOGIC/BRANCHING is
+correct, NOT that any specific numeric threshold is correct for real use.
+Before running this tool on an actual slide, revisit every item above
+against real measured data.
 **WORKING STYLE / CONVENTIONS ESTABLISHED SO FAR (do not deviate):**
 - TDD strictly: write failing test(s) → confirm red (run pytest, see
   ImportError or AssertionError) → implement → confirm green → commit.
@@ -48,10 +114,11 @@ document itself was found and corrected. Read these Notes before touching
 `core.py` further -- they explain WHY several things look the way they do.)
 
 **PHASE 2: IN PROGRESS.** Items 2.1 (config.py), 2.3+2.4+2.2 (parsers.py),
-2.5 (writer.py) are DONE. Item 2.6 is IN PROGRESS (see the checklist entry
-and the 2026-10-26 Notes entry below for full detail) -- full suite
-130/130 green at last check (2026-10-27, after the --force/--assume-yes
-removal commit below, which deleted one test outright). NOTE on
+2.5 (writer.py), and 2.6 (measured-vs-intended check) are DONE. Full suite
+136/136 green at last check (2026-10-30, after compare_measured_vs_intended
+was implemented -- see the dedicated 2026-10-30 Notes entry below, and the
+"PLACEHOLDER / NOT-YET-CALIBRATED THRESHOLDS" callout further down, for
+full detail). **NEXT: item 2.7 (CLI entry point, lmd-register).** NOTE on
 sequencing: 2.3 (PALMRobo parser) and
 2.4 (generic CSV parser) were deliberately built BEFORE 2.2 (instrument
 registry), per explicit user direction, even though the plan lists 2.2
@@ -85,46 +152,32 @@ step uses THIS (rigid-fit), NOT the affine `find_best_correspondence`
 (1.4), for the same reason as `identify_missing_fiducial` above. Plan
 Section 2.6's "Correspondence is not assumed either" paragraph was
 rewritten accordingly.
-**NEXT: finish item 2.6** -- `fit_rigid_transform`,
-`identify_missing_fiducial` (+ `MissingFiducialResult`), and
-`find_best_rigid_correspondence` (+ `RigidCorrespondenceResult`) are
-DONE in core.py with full test coverage (130/130 full suite, verified
-2026-10-27 -- note the --force/--assume-yes removal below deleted one
-test, so the suite count DROPPED from 131 to 130 after that commit; this
-is expected, not a regression). STILL TO
-BUILD: the
-more-measured-than-intended immediate-hard-fail path, and the main
-orchestrating `compare_measured_vs_intended` function that ties together
-count-mismatch handling (including the rescue flow via
-`identify_missing_fiducial`), correspondence resolution, the rigid-fit
-comparison, and the `rigid_residual_threshold` check -- see plan Section
-2.6's "Severity -- hard fail by default" paragraph for the exact
-step-by-step order.
-**DESIGN DECISION MADE BUT NOT YET IMPLEMENTED (decide this before
-writing any code/tests for `compare_measured_vs_intended`, so you don't
-have to re-derive it):** following the SAME pattern already established
-by `resolve_fiducial_correspondence` (Section 1.5) -- return a
-`ComparisonResult` NamedTuple ONLY on success, and `raise` (never return
-a `passed=False` sentinel) on every failure path: count-mismatch that
-isn't a clean rescuable "exactly one missing, decisively identified"
-case, ambiguous correspondence, decline at the interactive confirmation
-prompt, and residual-over-threshold all raise `RuntimeError` (or
-`ValueError` for pure input-shape problems, consistent with existing
-functions in core.py). This is consistent with the project's
-"fail hard, fail fast, no overrides" principle (see 2026-10-26 Notes
-entry below) -- there is no scenario where the orchestrator should
-return normally with `passed=False`; if it returns, it passed. Suggested
-`ComparisonResult` fields (NOT yet written in code -- finalize exact
-names/types during TDD): `resolved_correspondence` (the
-`RigidCorrespondenceResult` or similar used), `transform` (the fitted
+**ITEM 2.6 IS NOW COMPLETE** (as of 2026-10-30 -- see the dedicated
+2026-10-30 Notes entry below for the full implementation story).
+`compare_measured_vs_intended` + `ComparisonResult` were added to
+core.py, implemented as a THIN ORCHESTRATOR ONLY -- it introduces NO new
+matching/fitting math, it just calls (in order) `identify_missing_fiducial`
+(count-mismatch rescue), `find_best_rigid_correspondence` (correspondence
+resolution), `compute_r_worst_case` (decisiveness threshold, reused
+verbatim from 1.2.3), `fit_rigid_transform`, and `compute_residuals` --
+all already-built, already-tested functions. Following the SAME pattern
+already established by `resolve_fiducial_correspondence` (Section 1.5):
+it returns a `ComparisonResult` NamedTuple ONLY on success, and `raise`s
+(never returns a `passed=False` sentinel) on every failure path --
+count-mismatch that isn't a clean rescuable "exactly one missing,
+decisively identified" case, ambiguous correspondence, decline at the
+interactive confirmation prompt, and residual-over-threshold all raise
+`RuntimeError` (or `ValueError` for pure input-shape problems, consistent
+with existing functions in core.py). `ComparisonResult` fields (as
+actually shipped): `resolved_correspondence` (the
+`RigidCorrespondenceResult` used), `transform` (the fitted
 `TransformResult`), `residual: float`, and `missing_fiducial_excluded:
-int | None` (set when the rescue flow via `identify_missing_fiducial`
-fired). This item has no dedicated
-module yet -- it currently lives in `core.py`, following
-`fit_rigid_transform`/`identify_missing_fiducial`. Proceed with the same
-TDD pattern (write failing test first, then implement) through the rest
-of 2.6, then 2.7-2.9. Key things to remember from the plan for the rest
-of Phase 2:
+int | None` (set only when the rescue flow fired). 6 new TDD-lite tests
+(one per decision branch, not an exhaustive combinatorial sweep -- see
+the 2026-10-30 Notes entry for the explicit discussion of why this is
+intentional, not a shortcut). Full suite: 136/136 green.
+**NEXT: item 2.7** (CLI entry point, `lmd-register`). Key things to
+remember from the plan for the rest of Phase 2:
 - PALMRobo format is tab-delimited, TWO physical lines per element (main
   data row + `.`-prefixed coordinate row `.\t{x},{y}`), name comes from
   the `Comment` column (11th column, 0-indexed 10), NO footer section.
@@ -560,8 +613,10 @@ of the above. NEXT: Phase 2, starting with item 2.1 (YAML config module))
       completely; no further open/deferred items remain for this item.
       Full suite re-verified green after all of the above: 119/119;
       `black .` reported no changes needed on the final pass.
-- [-] 2.6 Measured-vs-intended check (correspondence + rigid fit +
-      count-mismatch rescue) — IN PROGRESS. Sub-pieces completed so far:
+- [x] 2.6 Measured-vs-intended check (correspondence + rigid fit +
+      count-mismatch rescue) — DONE (completed 2026-10-30; see that
+      dated Notes entry below for the full implementation story).
+      Sub-pieces completed so far:
       `fit_rigid_transform`, `identify_missing_fiducial` +
       `MissingFiducialResult`, and `find_best_rigid_correspondence` +
       `RigidCorrespondenceResult` (all core.py), all with full TDD test
@@ -581,7 +636,9 @@ of the above. NEXT: Phase 2, starting with item 2.1 (YAML config module))
       thin one-line wrapper around `find_best_rigid_correspondence(...)
       .best_residual`, removing duplicated permutation-search code.
       `compare_measured_vs_intended` (the main orchestrating check) and
-      the more-measured-than-intended hard-fail path are NOT yet built.
+      the more-measured-than-intended hard-fail path are now ALSO DONE
+      (added 2026-10-30 -- see that dated Notes entry below for full
+      detail). This completes item 2.6 in its entirety.
       **MAJOR DESIGN DISCUSSION this session** (see the dated Notes entry
       below for the full blow-by-blow) resulted in TWO real design
       corrections to the plan itself, not just implementation details:
@@ -1294,3 +1351,125 @@ of the above. NEXT: Phase 2, starting with item 2.1 (YAML config module))
   proceed straight to TDD (write a failing test for the first, simplest
   case -- e.g. clean exact-count match, decisive correspondence, residual
   comfortably under threshold -- first) using this design.
+- **2026-10-30 -- `compare_measured_vs_intended` + `ComparisonResult`
+  IMPLEMENTED, completing item 2.6 in full.** This followed the exact
+  design decision already recorded in the 2026-10-27 entry immediately
+  above (no re-derivation needed). Per explicit user direction at the
+  start of this session: a **TDD-lite** approach (one small, focused test
+  per real decision branch -- NOT an exhaustive combinatorial sweep, since
+  the underlying 5-point constellation geometry is simple and doesn't
+  warrant it), and **no reinvented matching/fitting math** -- this
+  function is a THIN ORCHESTRATOR ONLY over already-built, already-tested
+  pieces (`identify_missing_fiducial`, `find_best_rigid_correspondence`,
+  `compute_r_worst_case`, `fit_rigid_transform`, `compute_residuals`).
+
+  **Implementation** (core.py, after `load_transform`): `ComparisonResult`
+  (NamedTuple: `resolved_correspondence: RigidCorrespondenceResult`,
+  `transform: TransformResult`, `residual: float`,
+  `missing_fiducial_excluded: int | None`) -- returned ONLY on success,
+  per the established `resolve_fiducial_correspondence` pattern.
+  `compare_measured_vs_intended(measured, intended, margin_fraction,
+  rigid_residual_threshold, prompt_fn=None) -> ComparisonResult` runs, in
+  order: (0) count-mismatch handling -- equal counts proceed directly;
+  exactly-one-fewer-measured calls `identify_missing_fiducial`, and on a
+  decisive identification, calls `prompt_fn` for interactive y/n
+  confirmation (raises `ValueError` if `prompt_fn` is None and actually
+  needed, same pattern as 1.5; raises `RuntimeError` on decline or on a
+  non-decisive/ambiguous rescue attempt); more-measured-than-intended
+  raises `RuntimeError` immediately, no rescue attempted; any other
+  count relationship (off by more than one) also raises `RuntimeError`;
+  (1) correspondence resolution via `find_best_rigid_correspondence`
+  against whichever `intended` set applies after step 0; (2) decisiveness
+  gate: `threshold = margin_fraction * compute_r_worst_case(intended_for_fit)`
+  (the SAME pure-geometry function from 1.2.3, reused verbatim -- not
+  reimplemented), raising `RuntimeError` if the margin doesn't decisively
+  clear it; (3) `fit_rigid_transform` on the resolved correspondence;
+  (4) residual check via `compute_residuals` against
+  `rigid_residual_threshold`, raising `RuntimeError` if exceeded. Returns
+  the `ComparisonResult` only if every step passes.
+
+  **6 new tests added to `tests/test_core.py`** (TDD-lite: one per
+  branch, built and verified ONE AT A TIME -- write test, confirm red,
+  implement/extend, confirm green, before moving to the next -- per
+  explicit user correction mid-session to stop trying to do everything
+  in one pass):
+  1. `test_compare_measured_vs_intended_clean_pass_equal_counts` -- equal
+     counts, small legitimate rigid shift (3 degrees + translation),
+     noise-free -- confirms a `ComparisonResult` is returned with
+     `residual ~= 0` and `missing_fiducial_excluded is None`. This test
+     ALONE drove the first implementation (written, confirmed red via
+     ImportError, then the full function was implemented and confirmed
+     green against just this one test, before any other branch).
+  2. `test_compare_measured_vs_intended_more_measured_than_intended_hard_fails`
+     -- 5 measured vs. 4 intended -- confirms immediate `RuntimeError`
+     ("exceeds"), no rescue attempted.
+  3. `test_compare_measured_vs_intended_ambiguous_correspondence_hard_fails`
+     -- an exact square (4-fold symmetric) intended/measured pair --
+     confirms `RuntimeError` ("ambiguous"/"margin"/"decisive") rather than
+     silently picking an arbitrary correspondence.
+  4. `test_compare_measured_vs_intended_excessive_residual_hard_fails` --
+     correct correspondence (real chiral constellation, small legitimate
+     rigid shift) but ONE point additionally perturbed by a non-rigid
+     (20, -15) offset -- confirms `RuntimeError` ("residual") even though
+     correspondence itself was never ambiguous, proving the residual
+     check is a genuinely separate gate from the correspondence gate.
+  5. `test_compare_measured_vs_intended_missing_fiducial_rescue_confirmed`
+     -- reuses the EXACT SAME scenario already numerically verified in
+     `identify_missing_fiducial`'s own test (fiducial index 3 missing,
+     12-degree rotation + translation, real m0-m4 constellation) --
+     operator confirms "yes" -- confirms the prompt was called exactly
+     once, `missing_fiducial_excluded == 3`, and `residual ~= 0`.
+  6. `test_compare_measured_vs_intended_missing_fiducial_rescue_declined_raises`
+     -- same scenario, operator confirms "no" -- confirms `RuntimeError`
+     ("declined"/"confirm"/"abort").
+
+  All 6 use the project's existing real m0-m4 constellation fixture
+  (`_CONSTELLATION_5PT`) and existing helper functions
+  (`_points_from_xy`, `_apply_matrix`, `_rotation_translation_matrix`) --
+  no new fixture infrastructure was created.
+
+  **Process note, explicitly corrected mid-session by the user:** the
+  agent initially ran several redundant/duplicate `search_files` calls
+  re-confirming line numbers and function names already found moments
+  earlier, without clearly narrating why -- the user interrupted twice to
+  ask directly what was being done and whether the TDD-lite/no-
+  reinvention instructions had been understood. The agent then explained
+  its reasoning plainly (confirming exact existing function
+  signatures before wiring them together, not re-deriving matching
+  logic) and, per explicit user direction ("stop trying to do everything
+  in one go... break this process into many small pieces"), switched to
+  an explicit `update_todo_list`-tracked one-test-at-a-time loop for the
+  remainder of the session: write ONE test -> run it (confirm red/green
+  as appropriate) -> move to the next todo item. This is the process
+  that produced the 6 tests above, each verified independently before
+  the next was written.
+
+  **Full suite: 136/136 passing** (130 before this session's 6 new
+  tests). `black .` reformatted `tests/test_core.py` only (no logic
+  changes); re-verified green (136/136) after formatting.
+
+  **Threshold values used in these tests are ALL arbitrary placeholders**
+  chosen only to deterministically trigger each test's intended pass/fail
+  branch (e.g. `margin_fraction=0.5` or `1.0`, `rigid_residual_threshold=1.0`)
+  -- see the new "PLACEHOLDER / NOT-YET-CALIBRATED THRESHOLDS" callout
+  near the top of this file (added this same session, per explicit user
+  request) for the full, consolidated list of every such placeholder
+  across the whole project that must be revisited with real data before
+  production use.
+
+  **NEXT: item 2.7** (CLI entry point, `lmd-register`) -- per the plan,
+  accepts four required args (`--lmd-fiducials`, `--instrument`,
+  `--intended-fiducials`, `--config`), the required `--instrument-type`
+  flag (applying only to `--instrument`), `--output`, and optional
+  `--target-radius` (default 15, must be positive). Wires together, in
+  order: `parse_palmrobo` (LMD fiducials) + `select_parser` (instrument
+  file) + `make_point_set` (name validation) + `determine_fiducial_count`
+  + `split_fiducials_and_targets` + `resolve_fiducial_correspondence`
+  (1.5) + `parse_palmrobo` again (intended fiducials) +
+  `compare_measured_vs_intended` (2.6, now complete) + `fit_affine_transform`
+  (1.6) + `apply_transform` (1.7) + `extract_row_metadata` /
+  `build_target_metadata_rows` (2.5) + `write_palmrobo` (2.5). No QC
+  gating yet (Phase 3 is not built) -- 2.7's acceptance criteria per the
+  plan do not require QC blocking, just a working end-to-end write. See
+  plan Section 4.3 item 2.7 for the full flag list and acceptance
+  criteria before starting.

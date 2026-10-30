@@ -965,3 +965,175 @@ def load_transform(path: str | Path) -> tuple[TransformResult, dict[str, Any]]:
     metadata = data["metadata"]
 
     return transform, metadata
+
+
+# ---------------------------------------------------------------------------
+# 2.6 compare_measured_vs_intended -- the main orchestrating check
+# ---------------------------------------------------------------------------
+#
+# A thin orchestrator only: wires together find_best_rigid_correspondence,
+# identify_missing_fiducial, fit_rigid_transform, compute_residuals, and
+# compute_r_worst_case (all already built above) in the order described by
+# plan Section 2.6's "Severity -- always hard fail, no override" paragraph.
+# No new permutation search or fitting math is introduced here.
+#
+# Per the design decision recorded in PROGRESS.md (2026-10-27 entry),
+# following the same pattern already established by
+# resolve_fiducial_correspondence (1.5): this function returns a
+# ComparisonResult ONLY on success. Every failure path raises instead of
+# returning a passed=False sentinel -- ambiguous correspondence, a
+# declined interactive confirmation, a more-measured-than-intended count,
+# an unrecoverable count mismatch, and an excessive rigid-fit residual are
+# all hard failures, consistent with the project's "fail hard, fail fast,
+# no overrides" principle.
+
+
+class ComparisonResult(NamedTuple):
+    """Result of compare_measured_vs_intended (plan Section 2.6).
+
+    Only ever returned on success -- see the module-level note above.
+
+    `resolved_correspondence` is the RigidCorrespondenceResult used (over
+    whatever N applied after any missing-fiducial rescue).
+    `transform` is the fitted rotation+translation-only TransformResult.
+    `residual` is that fit's RMS residual (already confirmed <=
+    rigid_residual_threshold).
+    `missing_fiducial_excluded` is the index (into the ORIGINAL `intended`
+    list) of the fiducial excluded by the rescue flow, or None if
+    len(measured) == len(intended) and no rescue was needed.
+    """
+
+    resolved_correspondence: RigidCorrespondenceResult
+    transform: TransformResult
+    residual: float
+    missing_fiducial_excluded: int | None
+
+
+def compare_measured_vs_intended(
+    measured: list[Point],
+    intended: list[Point],
+    margin_fraction: float,
+    rigid_residual_threshold: float,
+    prompt_fn=None,
+) -> ComparisonResult:
+    """Compare freshly re-measured LMD fiducials against the intended/
+    etched reference, as a redundancy check on the LMD's own
+    re-measurement step (plan Section 2.6).
+
+    Handles, in order:
+      0. Fiducial count mismatch:
+         - len(measured) == len(intended): no rescue needed, proceed
+           directly to correspondence resolution below.
+         - len(measured) == len(intended) - 1: attempt the
+           identify_missing_fiducial rescue flow. If a single missing
+           fiducial is decisively identified, prompt the operator
+           interactively; on confirmation, proceed using `intended` with
+           that one fiducial excluded (N' = N - 1). On decline, or if no
+           exclusion is decisive, hard-fail.
+         - len(measured) > len(intended): hard-fail immediately, no
+           rescue attempted (no plausible benign explanation for *extra*
+           measured fiducials).
+         - any other relationship (more than one short): hard-fail.
+      1. Resolve correspondence via find_best_rigid_correspondence over
+         whatever `intended` set applies after step 0. Hard-fail if the
+         margin does not decisively exceed
+         margin_fraction * compute_r_worst_case(intended_for_fit).
+      2. Fit the rotation+translation-only alignment (fit_rigid_transform)
+         on the resolved correspondence.
+      3. Compare the resulting RMS residual against
+         rigid_residual_threshold. Hard-fail if exceeded.
+
+    Raises RuntimeError for every judgment-call failure (ambiguous
+    correspondence, declined confirmation, unrecoverable count mismatch,
+    excessive residual) and ValueError for pure input-shape problems,
+    consistent with the error-type conventions already used elsewhere in
+    this module. Returns a ComparisonResult only when every step passes.
+    """
+    missing_fiducial_excluded: int | None = None
+    intended_for_fit = intended
+
+    if len(measured) == len(intended):
+        pass  # no rescue needed
+    elif len(measured) == len(intended) - 1:
+        rescue = identify_missing_fiducial(measured, intended, margin_fraction)
+        if not rescue.identified:
+            raise RuntimeError(
+                "Measured fiducial count "
+                f"({len(measured)}) is one fewer than the intended/etched "
+                f"count ({len(intended)}), but no single missing fiducial "
+                "could be decisively identified. Refusing to proceed with "
+                "an ambiguous fiducial-count mismatch."
+            )
+        if prompt_fn is None:
+            raise ValueError(
+                "compare_measured_vs_intended needs to ask the operator to "
+                "confirm proceeding with one fiducial excluded, but no "
+                "prompt_fn was provided. This tool is only ever run "
+                "interactively -- pass a prompt_fn callable "
+                "(message: str) -> bool that asks a real human for a y/n "
+                "answer."
+            )
+        excluded_index = rescue.excluded_intended_index
+        excluded_name = intended[excluded_index].name
+        confirmed = prompt_fn(
+            f"Fiducial '{excluded_name}' appears to be missing from the "
+            f"measured set (best match found by excluding it). Continue "
+            f"using only the remaining {len(intended) - 1} fiducials? [y/N]"
+        )
+        if not confirmed:
+            raise RuntimeError(
+                "Operator declined to proceed with the missing-fiducial "
+                f"rescue (excluding '{excluded_name}'). Aborting."
+            )
+        missing_fiducial_excluded = excluded_index
+        intended_for_fit = intended[:excluded_index] + intended[excluded_index + 1 :]
+    elif len(measured) > len(intended):
+        raise RuntimeError(
+            f"Measured fiducial count ({len(measured)}) exceeds the "
+            f"intended/etched count ({len(intended)}). There is no "
+            "plausible benign explanation for extra measured fiducials "
+            "(e.g. a parsing bug, duplicate detection, or a measured file "
+            "that isn't really a fiducials-only export) -- refusing to "
+            "proceed."
+        )
+    else:
+        raise RuntimeError(
+            f"Measured fiducial count ({len(measured)}) and intended/"
+            f"etched count ({len(intended)}) differ by more than one "
+            "fiducial. This tool's rescue flow only handles the "
+            "exactly-one-fiducial-short scenario -- refusing to proceed."
+        )
+
+    correspondence = find_best_rigid_correspondence(measured, intended_for_fit)
+
+    r_worst_case = compute_r_worst_case(intended_for_fit)
+    threshold = margin_fraction * r_worst_case
+    if correspondence.margin <= threshold:
+        raise RuntimeError(
+            "Measured-vs-intended fiducial correspondence is ambiguous: "
+            f"the best assignment's margin over the second-best "
+            f"({correspondence.margin:.6g}) does not decisively exceed "
+            f"the threshold ({threshold:.6g} = margin_fraction "
+            f"{margin_fraction} x R_worst_case {r_worst_case:.6g}). This "
+            "may indicate a wrong/damaged slide or a scrambled "
+            "re-measurement -- refusing to proceed."
+        )
+
+    resolved_measured = [measured[j] for j in correspondence.best_assignment]
+    transform = fit_rigid_transform(resolved_measured, intended_for_fit)
+    _, residual = compute_residuals(transform, resolved_measured, intended_for_fit)
+
+    if residual > rigid_residual_threshold:
+        raise RuntimeError(
+            f"Measured-vs-intended rigid-fit residual ({residual:.6g}) "
+            f"exceeds rigid_residual_threshold ({rigid_residual_threshold:.6g}) "
+            "after correspondence resolution. This may indicate a "
+            "damaged/wrong slide -- refusing to proceed."
+        )
+
+    return ComparisonResult(
+        resolved_correspondence=correspondence,
+        transform=transform,
+        residual=residual,
+        missing_fiducial_excluded=missing_fiducial_excluded,
+    )
