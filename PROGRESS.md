@@ -114,12 +114,13 @@ document itself was found and corrected. Read these Notes before touching
 `core.py` further -- they explain WHY several things look the way they do.)
 
 **PHASE 2: IN PROGRESS.** Items 2.1 (config.py), 2.3+2.4+2.2 (parsers.py),
-2.5 (writer.py), and 2.6 (measured-vs-intended check) are DONE. Full suite
-136/136 green at last check (2026-10-30, after compare_measured_vs_intended
-was implemented -- see the dedicated 2026-10-30 Notes entry below, and the
-"PLACEHOLDER / NOT-YET-CALIBRATED THRESHOLDS" callout further down, for
-full detail). **NEXT: item 2.7 (CLI entry point, lmd-register).** NOTE on
-sequencing: 2.3 (PALMRobo parser) and
+2.5 (writer.py), 2.6 (measured-vs-intended check), and 2.7 (CLI entry
+point, lmd-register) are DONE. Full suite 144/144 green at last check
+(2026-10-30, same session -- see the dedicated 2026-10-30 Notes entries
+below, and the "PLACEHOLDER / NOT-YET-CALIBRATED THRESHOLDS" callout
+further down, for full detail). **NEXT: item 2.8 (Phase 2 integration
+tests), then 2.9 (lmd-preview-qc entry point).** NOTE on sequencing: 2.3
+(PALMRobo parser) and
 2.4 (generic CSV parser) were deliberately built BEFORE 2.2 (instrument
 registry), per explicit user direction, even though the plan lists 2.2
 first -- registry dispatch isn't meaningfully testable without real
@@ -658,7 +659,29 @@ of the above. NEXT: Phase 2, starting with item 2.1 (YAML config module))
       instrument file's format is unknown/variable and there's no
       generic way to distinguish an extra real fiducial row from a
       legitimate nearby target without per-instrument format knowledge.
-- [ ] 2.7 CLI entry point (lmd-register)
+- [x] 2.7 CLI entry point (lmd-register) — DONE (2026-10-30, same session
+      as 2.6; see the dated Notes entry below for full detail).
+      `build_arg_parser()` (argparse, 4 required args --lmd-fiducials/
+      --instrument/--intended-fiducials/--config, required
+      --instrument-type applying only to --instrument, required --output,
+      optional --target-radius default 15 rejecting zero/negative at
+      parse time via a custom `type=` callback -- no --assume-yes/--force
+      anywhere) + `run_registration()` (thin orchestrator -- no new
+      matching/fitting logic, just wires together parse_palmrobo,
+      select_parser, make_point_set, determine_fiducial_count,
+      split_fiducials_and_targets, resolve_fiducial_correspondence,
+      compare_measured_vs_intended (2.6), fit_affine_transform,
+      apply_transform, extract_row_metadata, build_target_metadata_rows,
+      write_palmrobo, in the plan's specified order) + `main()`
+      (console-script entry point). No QC gating yet (Phase 3's qc.py
+      doesn't exist). `prompt_fn` defaults to a real `input()`-based
+      interactive prompt. 8 new tests in tests/test_cli.py (TDD-lite):
+      target-radius default/validation, required-arg enforcement, --help
+      content, a full end-to-end `run_registration` test (synthetic
+      rotated+scaled instrument, verifies recovered LMD-frame target
+      coordinates against independently-computed expected values via a
+      separately-constructed inverse transform), and a duplicate-name
+      early-hard-fail test. Full suite: 144/144 passing; black formatted.
 - [ ] 2.8 Phase 2 integration tests
 - [ ] 2.9 Early preview QC entry point (lmd-preview-qc)
 

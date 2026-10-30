@@ -1,0 +1,244 @@
+"""Tests for the CLI entry points (src/lmd_fiducial_matching/cli.py).
+
+See plans/LMD_fiducial_matching_development_plan.md Section 4.3, items
+2.7-2.9, for the full design.
+
+TDD-lite: one small, focused test per real behavior, not an exhaustive
+sweep -- consistent with this session's established approach for item 2.6.
+"""
+
+from pathlib import Path
+
+import pytest
+
+from lmd_fiducial_matching.cli import build_arg_parser, run_registration
+from lmd_fiducial_matching.parsers import parse_palmrobo
+
+FIXTURES_DIR = Path(__file__).parent / "fixtures"
+
+
+# ---------------------------------------------------------------------------
+# 2.7 --target-radius validation (must be positive; default 15)
+# ---------------------------------------------------------------------------
+
+
+def _parse(argv):
+    parser = build_arg_parser()
+    return parser.parse_args(argv)
+
+
+_REQUIRED_ARGS = [
+    "--lmd-fiducials",
+    "lmd.txt",
+    "--instrument",
+    "inst.csv",
+    "--instrument-type",
+    "generic_csv",
+    "--intended-fiducials",
+    "intended.txt",
+    "--config",
+    "config.yaml",
+    "--output",
+    "out.txt",
+]
+
+
+def test_target_radius_defaults_to_15_when_omitted():
+    args = _parse(_REQUIRED_ARGS)
+    assert args.target_radius == 15
+
+
+def test_target_radius_accepts_explicit_positive_value():
+    args = _parse(_REQUIRED_ARGS + ["--target-radius", "22.5"])
+    assert args.target_radius == 22.5
+
+
+def test_target_radius_zero_raises_at_parse_time():
+    with pytest.raises(SystemExit):
+        _parse(_REQUIRED_ARGS + ["--target-radius", "0"])
+
+
+def test_target_radius_negative_raises_at_parse_time():
+    with pytest.raises(SystemExit):
+        _parse(_REQUIRED_ARGS + ["--target-radius", "-5"])
+
+
+# ---------------------------------------------------------------------------
+# 2.7 required arguments
+# ---------------------------------------------------------------------------
+
+
+def test_missing_required_argument_raises_at_parse_time():
+    # Omit --config entirely -- required per Section 2.1's design correction.
+    incomplete = [
+        "--lmd-fiducials",
+        "lmd.txt",
+        "--instrument",
+        "inst.csv",
+        "--instrument-type",
+        "generic_csv",
+        "--intended-fiducials",
+        "intended.txt",
+        "--output",
+        "out.txt",
+    ]
+    with pytest.raises(SystemExit):
+        _parse(incomplete)
+
+
+def test_help_mentions_instrument_type_and_target_radius_default(capsys):
+    parser = build_arg_parser()
+    with pytest.raises(SystemExit):
+        parser.parse_args(["--help"])
+    captured = capsys.readouterr()
+    assert "--instrument-type" in captured.out
+    assert "15" in captured.out
+
+
+# ---------------------------------------------------------------------------
+# 2.7/2.8 run_registration end-to-end (direct function call, not subprocess)
+# ---------------------------------------------------------------------------
+#
+# Synthetic scenario: the real m0-m4 LMD fiducial positions (from the
+# existing palmrobo_fiducials_only.txt fixture) are used as BOTH the LMD
+# reference and the intended/etched reference (identical -- a clean,
+# trivially-passing measured-vs-intended check). The "instrument" is a
+# generic_csv file whose 5 fiducial rows are a KNOWN affine transform of
+# those same positions (simulating a different instrument's frame), plus
+# 2 target rows at known instrument-frame positions -- so the expected
+# LMD-frame target positions can be computed independently and compared.
+
+
+def _write_config(tmp_path: Path) -> Path:
+    config_path = tmp_path / "config.yaml"
+    config_path.write_text(
+        "defaults:\n"
+        "  margin_fraction: 0.5\n"
+        "  rigid_residual_threshold: 1.0\n"
+        "instruments:\n"
+        "  generic_csv: {}\n"
+    )
+    return config_path
+
+
+def _write_instrument_csv(tmp_path: Path, fiducial_xy, target_xy) -> Path:
+    path = tmp_path / "instrument.csv"
+    lines = ["name,x,y"]
+    for i, (x, y) in enumerate(fiducial_xy):
+        lines.append(f"FID{i},{x},{y}")
+    for i, (x, y) in enumerate(target_xy):
+        lines.append(f"ROI_{i},{x},{y}")
+    path.write_text("\n".join(lines) + "\n")
+    return path
+
+
+def test_run_registration_end_to_end_produces_valid_output(tmp_path):
+    lmd_fiducials_path = FIXTURES_DIR / "palmrobo_fiducials_only.txt"
+    lmd_fiducials = parse_palmrobo(lmd_fiducials_path)
+
+    # Intended == measured exactly -- a clean, trivially-passing
+    # measured-vs-intended check (plan Section 2.6).
+    intended_fiducials_path = tmp_path / "intended.txt"
+    intended_fiducials_path.write_text(lmd_fiducials_path.read_text())
+
+    # Known affine transform (instrument frame -> LMD frame is its
+    # inverse; we build the instrument file by going LMD -> instrument,
+    # i.e. applying the INVERSE of the transform we expect run_registration
+    # to recover).
+    import math
+
+    import numpy as np
+
+    theta = math.radians(10.0)
+    scale = 2.0
+    true_matrix = np.array(
+        [
+            [scale * math.cos(theta), -scale * math.sin(theta), 500.0],
+            [scale * math.sin(theta), scale * math.cos(theta), -300.0],
+            [0.0, 0.0, 1.0],
+        ]
+    )
+    inverse_matrix = np.linalg.inv(true_matrix)
+
+    def _apply(matrix, xy):
+        homo = np.column_stack([xy, np.ones(len(xy))])
+        return (matrix @ homo.T).T[:, :2]
+
+    lmd_xy = np.array([[p.x, p.y] for p in lmd_fiducials])
+    instrument_fiducial_xy = _apply(inverse_matrix, lmd_xy)
+
+    target_lmd_xy = np.array([[133000.0, 46000.0], [131000.0, 44000.0]])
+    instrument_target_xy = _apply(inverse_matrix, target_lmd_xy)
+    expected_target_lmd_xy = _apply(true_matrix, instrument_target_xy)
+    # (Should match target_lmd_xy within floating point, by construction.)
+
+    instrument_path = _write_instrument_csv(
+        tmp_path, instrument_fiducial_xy, instrument_target_xy
+    )
+    config_path = _write_config(tmp_path)
+    output_path = tmp_path / "output.txt"
+
+    run_registration(
+        lmd_fiducials_path=lmd_fiducials_path,
+        instrument_path=instrument_path,
+        instrument_type="generic_csv",
+        intended_fiducials_path=intended_fiducials_path,
+        config_path=config_path,
+        output_path=output_path,
+        target_radius=15,
+        prompt_fn=lambda message: True,
+    )
+
+    assert output_path.exists()
+    output_points = parse_palmrobo(output_path)
+    # 5 fiducials + 2 targets.
+    assert len(output_points) == 7
+
+    target_points = [p for p in output_points if p.name.startswith("ROI_")]
+    assert len(target_points) == 2
+    target_points.sort(key=lambda p: p.name)
+
+    for point, expected_xy in zip(target_points, expected_target_lmd_xy):
+        assert point.x == pytest.approx(expected_xy[0], abs=0.5)
+        assert point.y == pytest.approx(expected_xy[1], abs=0.5)
+
+
+def test_run_registration_raises_immediately_on_duplicate_target_name(tmp_path):
+    """A duplicated (or empty/whitespace-only) name in the instrument file
+    must cause an immediate, clear hard failure BEFORE any fitting/
+    transform work begins (plan Section 2.7 acceptance criteria) --
+    confirmed here by using an instrument file whose fiducial positions
+    are deliberately garbage (would fail correspondence resolution if
+    ever reached), so the test only passes if the name-uniqueness check
+    fires FIRST.
+    """
+    lmd_fiducials_path = FIXTURES_DIR / "palmrobo_fiducials_only.txt"
+    intended_fiducials_path = tmp_path / "intended.txt"
+    intended_fiducials_path.write_text(lmd_fiducials_path.read_text())
+
+    # Two targets share the same name "DUPLICATE"; fiducial positions are
+    # garbage (0,0 .. 4,4) -- if the pipeline ever got past name
+    # validation, correspondence resolution would fail/hang on real
+    # geometry, so reaching ANY other error would indicate the
+    # name-uniqueness check did not fire first.
+    instrument_path = tmp_path / "instrument.csv"
+    instrument_path.write_text(
+        "name,x,y\n"
+        "FID0,0,0\nFID1,1,0\nFID2,2,0\nFID3,3,0\nFID4,4,0\n"
+        "DUPLICATE,10,10\nDUPLICATE,20,20\n"
+    )
+    config_path = _write_config(tmp_path)
+    output_path = tmp_path / "output.txt"
+
+    with pytest.raises(ValueError, match="DUPLICATE"):
+        run_registration(
+            lmd_fiducials_path=lmd_fiducials_path,
+            instrument_path=instrument_path,
+            instrument_type="generic_csv",
+            intended_fiducials_path=intended_fiducials_path,
+            config_path=config_path,
+            output_path=output_path,
+            target_radius=15,
+            prompt_fn=lambda message: True,
+        )
+    assert not output_path.exists()
