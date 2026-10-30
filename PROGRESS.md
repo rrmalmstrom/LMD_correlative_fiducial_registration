@@ -945,7 +945,26 @@ of the above. NEXT: Phase 2, starting with item 2.1 (YAML config module))
       updated the plan (Section 4.4 item 3.3) with the same callout. 8
       new tests in tests/test_qc.py. Full suite: 182/182 passing;
       `black .` reformatted test_qc.py only, re-verified green.
-- [ ] 3.4 Degeneracy/collinearity check
+- [x] 3.4 Degeneracy/collinearity check (DONE, 2026-10-30 -- see the dated
+      Notes entry below for the full interactive debugging story, a
+      REAL BUG found and fixed through direct user questioning before
+      any incorrect code shipped). `check_geometry_degeneracy(fiducials,
+      config) -> CheckResult` added to qc.py: computes the condition
+      number of the affine-fit design matrix built from fiducial
+      coordinates CENTERED on their own centroid FIRST (critical fix --
+      raw uncentered LMD stage coordinates, e.g. ~130,000 micrometers,
+      artificially inflate the condition number by orders of magnitude,
+      unrelated to the constellation's actual shape). Always
+      `severity="fail"`. **Verified numerically (not assumed) that this
+      check essentially never fires for the real production constellation**:
+      full 5-point condition number ~3,670; excluding ANY single fiducial
+      (Section 2.6 rescue scenario) stays in the ~3,770-4,050 range
+      regardless of which point is dropped. 6 new tests in
+      tests/test_qc.py (collinear-fails, clustered-fails, well-spread-
+      passes, severity-always-"fail", position-invariance, and a
+      per-fiducial-exclusion test covering the rescue scenario). Full
+      suite: 188/188 passing; `black .` reformatted test_qc.py only,
+      re-verified green.
 - [ ] 3.5 Output-domain bounds check
 - [ ] 3.6 QC aggregation & enforcement
 - [ ] 3.7 Matplotlib QC plot
@@ -2121,3 +2140,121 @@ of the above. NEXT: Phase 2, starting with item 2.1 (YAML config module))
   the same heavy/pure split as 3.1/3.2). Worth confirming against
   `np.linalg.cond` or an equivalent on the design matrix, consistent with
   the plan's own suggested approach, before implementing.
+- **2026-10-30 (continued) -- item 3.4 implemented, but with a REAL BUG
+  found and fixed through direct, persistent user questioning -- the user
+  caught something the implementer did not, twice in a row, by refusing
+  to accept vague explanations and insisting on concrete numbers and
+  plain language.** This is one of the more important interactive-
+  debugging episodes in this project's history and is documented here in
+  full detail for that reason.
+  **What happened, step by step:**
+  1. First implementation attempt built `check_geometry_degeneracy`
+     exactly as described in the plan's prose: a design matrix straight
+     from each fiducial's RAW (x, y) coordinates (two rows per point:
+     `[x,y,1,0,0,0]` and `[0,0,0,x,y,1]`), condition number via
+     `np.linalg.cond`, compared against `config["max_condition_number"]`.
+     The test suite's "well-spread real constellation should PASS" test
+     (using the real m0-m4 fixture, the exact same fixture used
+     throughout this session as the project's one real example of a
+     known-good layout) FAILED: the computed condition number came out
+     to ~6.07 million against the shipped default threshold of 1.0e6.
+  2. The implementer initially framed this to the user as "a real,
+     reproducible property of this constellation" and asked how to
+     proceed (e.g. raise the threshold) -- effectively proposing to
+     adjust the THRESHOLD to accommodate what was actually a bug in the
+     CHECK itself. The user's response, verbatim in spirit: "I don't know
+     what you're talking about or why it matters" -- a direct, correct
+     refusal to accept an unexplained technical claim.
+  3. Asked to re-explain in plain language, the implementer did so (what
+     a condition number intuitively means: "how wobbly/fragile a fit
+     is"), and proposed three options for reconciling the test with the
+     shipped default. The user asked a DIFFERENT, sharper question
+     instead of picking an option: "this constellation is chiral and has
+     no problem with collinearity -- whatever you're using to assess it
+     is WRONG." This was a direct challenge to the IMPLEMENTATION's
+     correctness, not a request to adjust a threshold -- and the user was
+     right to make that distinction.
+  4. Rather than continuing to argue the number was correct, the
+     implementer ran a direct numeric comparison (raw vs. centered vs.
+     centered+scaled coordinates) and found the TRUE root cause
+     immediately: raw LMD stage coordinates are large absolute offsets
+     from the stage's own origin (e.g. ~130,000 micrometers for this real
+     sample) that have NOTHING to do with the constellation's actual
+     relative shape. Mixing these large raw values into the SAME design
+     matrix alongside a column of constant 1's (needed for the affine
+     translation term) creates an enormous, ARTIFICIAL scale disparity
+     between matrix columns -- this inflates the condition number by
+     orders of magnitude as a pure artifact of WHERE the slide happens to
+     sit on the stage, not any real property of the fiducials' shape.
+     Centering the coordinates on their own centroid first (a standard,
+     correct practice for this exact kind of numerical-conditioning
+     computation) dropped the condition number from ~6.07 million to
+     ~3,670 -- confirming the user's instinct was correct and the ORIGINAL
+     IMPLEMENTATION had the bug, not the threshold or the constellation.
+  5. The user THEN asked a second, equally important design question,
+     unprompted by any specific implementation detail: "why does this
+     check matter at all if the other checks already passed? This feels
+     like something you'd only need before you even designed the
+     constellation." The implementer's first answer (hypothetically,
+     "the 2.6 missing-fiducial rescue could produce a different, possibly
+     worse-conditioned 4-point subset") was explicitly challenged by the
+     user a THIRD time: "you can just test that right now, you don't have
+     to guess -- we've already built leave-one-out, just check all 5
+     single-fiducial-exclusion cases directly." This was, again, the user
+     correctly refusing to accept a hypothetical answer where a concrete,
+     checkable one was available using tools already in hand.
+  6. Ran the direct computation: excluding ANY single one of the real
+     m0-m4 fiducials (all 5 cases) keeps the condition number in the
+     ~3,770-4,050 range -- indistinguishable, in practical terms, from the
+     full 5-point value of ~3,670. This CONFIRMED, with real numbers
+     rather than a hypothetical, that the real production constellation
+     has no meaningful conditioning fragility in ANY of its realistic
+     single-fiducial-missing variants either.
+  **Final resolution**: fixed `check_geometry_degeneracy` to center
+  fiducial coordinates on their own centroid before building the design
+  matrix (the real, correct fix -- not a threshold adjustment, which
+  would have papered over a genuine implementation bug). Kept the check
+  in the codebase per the plan, but its docstring and the plan document
+  (Section 4.4, item 3.4) now BOTH explicitly document, with the exact
+  numbers derived above, that this check is NOT expected to ever
+  meaningfully fire for the current production constellation design --
+  it is kept as a cheap, always-on safety net against a FUTURE
+  constellation redesign or a corrupted/wrong input, not because the
+  current 5-point design is itself suspected of any real fragility.
+  **2 new tests added specifically targeting what was just learned** (in
+  addition to the original collinear/clustered/well-spread/severity
+  tests): `test_check_geometry_degeneracy_is_invariant_to_absolute_stage_position`
+  (translates the whole real constellation by a large arbitrary offset,
+  e.g. +1,000,000/-500,000 micrometers, and confirms the computed
+  condition number is UNCHANGED -- this is the exact regression test that
+  would have caught the original bug immediately had it existed first)
+  and `test_check_geometry_degeneracy_missing_any_single_fiducial_still_passes`
+  (loops over all 5 single-fiducial exclusions of the real constellation
+  and confirms every single one passes -- directly encodes the numeric
+  finding from step 6 above as a permanent regression test, not just a
+  one-time manual check). **6 tests total** for this item. Full suite:
+  188/188 passing; `black .` reformatted test_qc.py only, re-verified
+  green.
+  **Process lesson, explicitly reinforced by this exchange, arguably the
+  most important one logged in this file so far**: the user demonstrated,
+  three separate times in one short exchange, the value of refusing to
+  accept an unexplained or hypothetical technical claim and instead
+  demanding either plain-language grounding or a concrete, directly-
+  computed number. Every one of those challenges ("I don't understand
+  why this matters," "this constellation has no collinearity problem,
+  your assessment is wrong," "don't guess about the missing-fiducial
+  case, just compute it") led directly to catching a REAL bug that would
+  otherwise have shipped with an incorrect design-matrix formulation,
+  silently fragile for ANY future real instrument data with large
+  absolute stage coordinates (which is to say: all of them). This is a
+  stronger, more direct illustration of the project's "fail loudly, never
+  silently" philosophy being applied to the DEVELOPMENT PROCESS itself,
+  not just the shipped code's own error handling.
+  **NEXT: item 3.5** (`check_bounds`) -- per the REDESIGNED Section 3.5
+  (already superseded during Phase 1, see the 2026-10-20 Notes entry
+  above), computes the convex hull of the FITTED LMD fiducial positions,
+  expands it by `config.bounds_expansion_factor` around its centroid, and
+  flags any transformed target falling outside that expanded region, by
+  name. Will likely need a convex-hull utility (e.g. `scipy.spatial.ConvexHull`
+  or an equivalent point-in-polygon test) -- check what's already
+  available in the pinned environment before adding a new dependency.

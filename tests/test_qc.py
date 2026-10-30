@@ -59,6 +59,7 @@ from lmd_fiducial_matching.parsers import parse_palmrobo
 from lmd_fiducial_matching.qc import (
     CheckResult,
     check_flip_expectation,
+    check_geometry_degeneracy,
     check_loo_cv,
     check_residuals,
     check_transform_sanity,
@@ -525,3 +526,115 @@ def test_check_flip_expectation_severity_is_always_warn_category():
     failing = check_flip_expectation(_transform(flip_detected=True), _SANITY_CONFIG)
     assert passing.severity == "warn"
     assert failing.severity == "warn"
+
+
+# ---------------------------------------------------------------------------
+# 3.4 -- check_geometry_degeneracy
+# ---------------------------------------------------------------------------
+# Per plan Section 3.4: computes the condition number of the fit's design
+# matrix BEFORE fitting, flagging fragile/near-collinear or clustered
+# configurations. This is a PURE judgment-plus-direct-computation function
+# over raw fiducial Point coordinates -- unlike find_residual_outlier/
+# leave_one_out_cv, the condition-number computation is a single direct
+# linear-algebra operation on the coordinates themselves (no repeated
+# refitting), so there is no "heavy computation vs. judgment" split needed
+# here -- the whole thing is naturally one function. Always severity="fail"
+# (a fragile/near-degenerate fiducial geometry undermines the whole
+# registration, consistent with 3.1/3.2's "fail" category).
+#
+# The design matrix used is the REAL affine-least-squares design matrix:
+# for each point (x, y), two rows [x, y, 1, 0, 0, 0] and [0, 0, 0, x, y, 1]
+# (one per output coordinate equation) -- this directly reflects what
+# fit_affine_transform (1.6) actually solves, not an approximation of it.
+
+_DEGENERACY_CONFIG = {"max_condition_number": 1.0e6}
+
+
+def test_check_geometry_degeneracy_passes_for_well_spread_real_constellation():
+    """The real m0-m4 constellation (chiral, well-spread per Section 1.1's
+    design requirement) should have a well-conditioned design matrix.
+    """
+    result = check_geometry_degeneracy(_INTENDED, _DEGENERACY_CONFIG)
+    assert result.passed is True
+
+
+def test_check_geometry_degeneracy_fails_for_collinear_points():
+    """A deliberately collinear fiducial set (all points on a line) must
+    be flagged -- the affine fit's design matrix becomes singular/
+    near-singular in this case (plan Section 3.4's core motivating case).
+    """
+    collinear = [
+        Point(name=f"P{i}", x=float(i), y=float(i), is_fiducial=True) for i in range(5)
+    ]
+    result = check_geometry_degeneracy(collinear, _DEGENERACY_CONFIG)
+    assert result.passed is False
+    assert (
+        "collinear" in result.message.lower()
+        or "degenerate" in result.message.lower()
+        or "condition" in result.message.lower()
+    )
+
+
+def test_check_geometry_degeneracy_fails_for_tightly_clustered_points():
+    """Points clustered extremely close together (relative to their own
+    spread) are also a fragile configuration, even if not perfectly
+    collinear -- the plan's text explicitly covers 'near-collinear or
+    clustered configurations.'
+    """
+    clustered = [
+        Point(name="A", x=0.0, y=0.0, is_fiducial=True),
+        Point(name="B", x=1e-9, y=0.0, is_fiducial=True),
+        Point(name="C", x=0.0, y=1e-9, is_fiducial=True),
+        Point(name="D", x=1e-9, y=1e-9, is_fiducial=True),
+    ]
+    result = check_geometry_degeneracy(clustered, _DEGENERACY_CONFIG)
+    assert result.passed is False
+
+
+def test_check_geometry_degeneracy_severity_is_always_fail_category():
+    passing = check_geometry_degeneracy(_INTENDED, _DEGENERACY_CONFIG)
+    collinear = [
+        Point(name=f"P{i}", x=float(i), y=float(i), is_fiducial=True) for i in range(5)
+    ]
+    failing = check_geometry_degeneracy(collinear, _DEGENERACY_CONFIG)
+    assert passing.severity == "fail"
+    assert failing.severity == "fail"
+
+
+def test_check_geometry_degeneracy_is_invariant_to_absolute_stage_position():
+    """Real LMD stage coordinates are large, arbitrary offsets from the
+    stage's own origin (e.g. ~130,000 micrometers) that have nothing to do
+    with the constellation's actual SHAPE -- a bug found during this
+    item's own implementation (see PROGRESS.md) computed the condition
+    number on RAW (uncentered) coordinates, which inflated the real m0-m4
+    constellation's condition number to ~6.07 million (falsely failing
+    against the shipped 1.0e6 default). This test confirms the FIX:
+    translating the whole constellation by a large, arbitrary offset must
+    not change the computed condition number at all.
+    """
+    shifted = [
+        Point(name=p.name, x=p.x + 1_000_000.0, y=p.y - 500_000.0, is_fiducial=True)
+        for p in _INTENDED
+    ]
+    result_original = check_geometry_degeneracy(_INTENDED, _DEGENERACY_CONFIG)
+    result_shifted = check_geometry_degeneracy(shifted, _DEGENERACY_CONFIG)
+    assert result_original.details["condition_number"] == pytest.approx(
+        result_shifted.details["condition_number"]
+    )
+    assert result_original.passed is True
+    assert result_shifted.passed is True
+
+
+def test_check_geometry_degeneracy_missing_any_single_fiducial_still_passes():
+    """Per the Section 2.6 missing-fiducial rescue flow, the active point
+    set used for fitting can shrink to 4 points at runtime. Verified
+    numerically (see PROGRESS.md) that excluding ANY single one of the
+    real m0-m4 fiducials keeps the condition number in the ~3,770-4,050
+    range -- nowhere near the configured threshold -- confirming this
+    check would not spuriously block a legitimate single-fiducial rescue
+    for the current production constellation design.
+    """
+    for i in range(len(_INTENDED)):
+        reduced = _INTENDED[:i] + _INTENDED[i + 1 :]
+        result = check_geometry_degeneracy(reduced, _DEGENERACY_CONFIG)
+        assert result.passed is True, f"excluding index {i} unexpectedly failed"

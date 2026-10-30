@@ -52,6 +52,8 @@ from __future__ import annotations
 import math
 from typing import NamedTuple
 
+import numpy as np
+
 from lmd_fiducial_matching.core import (
     LooCvResult,
     Point,
@@ -497,4 +499,100 @@ def check_flip_expectation(transform: TransformResult, config: dict) -> CheckRes
         severity="warn",
         message=message,
         details={"flip_detected": actual, "expected_flip": expected},
+    )
+
+
+def check_geometry_degeneracy(fiducials: list[Point], config: dict) -> CheckResult:
+    """Flag a fragile/near-degenerate fiducial geometry BEFORE fitting,
+    via the condition number of the affine-fit design matrix (plan
+    Section 3.4).
+
+    Unlike `check_residuals`/`check_loo_cv` (3.1/3.2), this is naturally
+    ONE function with no "heavy computation vs. pure judgment" split: the
+    condition number is a single direct linear-algebra computation on the
+    raw fiducial coordinates (via `numpy.linalg.cond`), not something
+    requiring repeated refitting the way outlier-finding or LOO-CV do.
+
+    **Bug found and fixed before shipping (see PROGRESS.md for the full
+    story)**: the design matrix is built from fiducial coordinates
+    CENTERED on their own centroid first, NOT raw stage coordinates.
+    Raw LMD stage coordinates are large, arbitrary offsets from the
+    stage's own origin (e.g. ~130,000 micrometers) that have nothing to
+    do with the actual SHAPE of the constellation -- including them
+    uncentered artificially inflates the condition number by orders of
+    magnitude (verified: the real m0-m4 constellation's raw-coordinate
+    condition number is ~6.07 million, which would have falsely FAILED
+    this check against the shipped default threshold of 1.0e6, even
+    though the real constellation has no actual collinearity/shape
+    problem at all -- centering drops this to ~3,670, confirmed well
+    within a sane threshold). Centering removes this position-dependent
+    artifact and leaves only the quantity this check actually cares
+    about: how fragile the POINTS' RELATIVE ARRANGEMENT is, independent
+    of where the slide happens to sit on the stage.
+
+    The design matrix otherwise mirrors what `fit_affine_transform` (1.6)
+    actually solves: for each (centered) fiducial (x, y), two rows
+    `[x, y, 1, 0, 0, 0]` and `[0, 0, 0, x, y, 1]` (one per output
+    coordinate equation of the 6-parameter affine system). A collinear or
+    tightly-clustered fiducial set makes this matrix ill-conditioned
+    (condition number blows up), signaling the affine fit would be
+    fragile/unreliable even if it nominally succeeds.
+
+    **Verified against the real m0-m4 constellation (see PROGRESS.md) that
+    this check is NOT expected to ever meaningfully fire for the current
+    production design**: the full 5-point layout's condition number is
+    ~3,670, and excluding ANY single fiducial (the Section 2.6 missing-
+    fiducial rescue scenario, down to 4 points) stays in the ~3,770-4,050
+    range regardless of which point is dropped -- nowhere near a
+    problematic value. This check is kept as a cheap, always-on safety
+    net against a future constellation redesign or a corrupted/wrong
+    input, not because the current design is expected to ever trip it.
+
+    `config` must contain `max_condition_number`. `severity` is always
+    "fail" -- a fragile/near-degenerate geometry undermines the entire
+    registration (plan Section 3.6), regardless of the current `passed`
+    value.
+    """
+    max_condition_number = config["max_condition_number"]
+
+    xy = np.array([[p.x, p.y] for p in fiducials], dtype=float)
+    centroid = xy.mean(axis=0)
+    centered = xy - centroid
+
+    rows = []
+    for x, y in centered:
+        rows.append([x, y, 1.0, 0.0, 0.0, 0.0])
+        rows.append([0.0, 0.0, 0.0, x, y, 1.0])
+    design_matrix = np.array(rows, dtype=float)
+
+    condition_number = float(np.linalg.cond(design_matrix))
+    passed = condition_number <= max_condition_number
+
+    details = {
+        "condition_number": condition_number,
+        "max_condition_number": max_condition_number,
+    }
+
+    if passed:
+        return CheckResult(
+            passed=True,
+            severity="fail",
+            message=(
+                f"Fiducial geometry is well-conditioned (condition number "
+                f"{condition_number:.4g} <= {max_condition_number:.4g})."
+            ),
+            details=details,
+        )
+
+    return CheckResult(
+        passed=False,
+        severity="fail",
+        message=(
+            f"Fiducial geometry is fragile/near-degenerate: condition "
+            f"number ({condition_number:.4g}) exceeds the configured "
+            f"maximum ({max_condition_number:.4g}). This usually means "
+            "the fiducials are collinear or too tightly clustered for a "
+            "reliable affine fit."
+        ),
+        details=details,
     )
