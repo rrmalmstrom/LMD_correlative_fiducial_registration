@@ -69,6 +69,17 @@ future resumption of work:
   `check_geometry_degeneracy`, 3.4) -- placeholder `1.0e+6`; not yet
   validated against the real constellation's actual condition numbers at
   realistic noise levels.
+- `find_residual_outlier`'s `decisive_ratio` (qc.py, default `3.0`,
+  item 2.9/3.1) -- the ratio the best exclusion's remaining RMS must beat
+  the second-best exclusion's remaining RMS by, to be reported as a
+  decisive single-fiducial outlier. Verified numerically to cleanly
+  separate positive cases (one bad fiducial, down to 10 micrometers) from
+  negative cases (clean fit; generally-noisy-fit-with-no-culprit) for the
+  REAL m0-m4 constellation -- but this specific 3.0x value has not been
+  validated against real instrument noise statistics or a different
+  constellation design, and should be revisited once real data exists
+  (same category as `margin_fraction` -- a pure-geometry/ratio heuristic,
+  not yet a calibrated-against-real-noise value).
 - `--target-radius` (CLI arg default 15, used by Phase 3's `check_loo_cv`)
   -- a plan-documented default, but still just a placeholder "typical"
   dissection target size; real operators will need to supply their own
@@ -113,14 +124,18 @@ and fixed; and an unfounded "real instrument noise" claim in the plan
 document itself was found and corrected. Read these Notes before touching
 `core.py` further -- they explain WHY several things look the way they do.)
 
-**PHASE 2: IN PROGRESS.** Items 2.1 (config.py), 2.3+2.4+2.2 (parsers.py),
-2.5 (writer.py), 2.6 (measured-vs-intended check), 2.7 (CLI entry point,
-lmd-register), and 2.8 (Phase 2 integration tests) are DONE. Full suite
-145/145 green at last check (2026-10-30, same session -- see the
-dedicated 2026-10-30 Notes entries below, and the "PLACEHOLDER /
-NOT-YET-CALIBRATED THRESHOLDS" callout further down, for full detail).
-**NEXT: item 2.9 (lmd-preview-qc entry point) -- the last item in
-Phase 2.** NOTE on sequencing: 2.3 (PALMRobo parser) and
+**PHASE 2: COMPLETE.** All items 2.1-2.9 are DONE (2026-10-30 -- config.py,
+parsers.py, writer.py, the measured-vs-intended check, the lmd-register
+CLI entry point, Phase 2 integration tests, and the lmd-preview-qc entry
+point). Full suite 153/153 green at last check -- see the dedicated
+2026-10-30 Notes entries below, and the "PLACEHOLDER /
+NOT-YET-CALIBRATED THRESHOLDS" callout further down, for full detail.
+**NEXT: PHASE 3** (Section 4.4) -- qc.py's remaining checks (NOTE:
+`find_residual_outlier`, the outlier-identification piece item 3.1
+needs, was already built during 2.9 -- don't re-implement it), 3.1.1,
+3.2-3.6, plotting.py (3.7), reporting.py (3.8), integration tests (3.9),
+final consolidation (3.10). NOTE on sequencing (historical, Phase 2): 2.3
+(PALMRobo parser) and
 2.4 (generic CSV parser) were deliberately built BEFORE 2.2 (instrument
 registry), per explicit user direction, even though the plan lists 2.2
 first -- registry dispatch isn't meaningfully testable without real
@@ -697,7 +712,164 @@ of the above. NEXT: Phase 2, starting with item 2.1 (YAML config module))
       run (the underlying `run_registration` orchestration from 2.7
       already covers this path generically). Full suite: 145/145
       passing; `black .` reported no changes needed.
-- [ ] 2.9 Early preview QC entry point (lmd-preview-qc)
+- [x] 2.9 Early preview QC entry point (lmd-preview-qc) — DONE (2026-10-30,
+      same session as 2.6-2.8; this completes PHASE 2 IN FULL). Required
+      pulling ONE small piece of Phase 3 forward: `find_residual_outlier`
+      (qc.py) -- a standalone, minimal outlier-identification function
+      (median + MAD-based, robust at small N), deliberately NOT the full
+      `check_residuals` CheckResult/severity machinery, which remains
+      Phase 3 scope (item 3.1). This was a deliberate, explicitly-
+      confirmed decision after verifying by READING THE ACTUAL CODE (not
+      just the plan) that qc.py was still an empty 8-line stub and no
+      outlier logic existed anywhere -- `compute_residuals` (raw
+      per-point numbers) already existed from Phase 1, but outlier
+      DETECTION on top of it did not.
+      `build_preview_arg_parser()` (--intended-fiducials/--instrument/
+      --instrument-type/--config all required, --target-radius optional
+      default 15, no --output since this entry point writes no file) +
+      `run_preview_qc()` (reuses the exact same Phase 1 core functions as
+      run_registration -- select_parser, make_point_set,
+      determine_fiducial_count, split_fiducials_and_targets,
+      resolve_fiducial_correspondence, fit_affine_transform,
+      compute_residuals, leave_one_out_cv -- with intended/etched
+      fiducials substituted for the not-yet-available LMD-measured
+      positions; runs name validation FIRST, then residual-outlier-check,
+      then LOO-CV-vs-target-radius, per the plan's exact ordering; returns
+      a plain-text report string, writes NO file) + `preview_main()`
+      (console-script entry point, prints the report).
+      4 new tests in test_cli.py: duplicate-name-fails-first,
+      injected-bad-fiducial-identified-by-name, high-LOO-CV-with-no-
+      outlier-reported-without-diagnosis, and no-output-file-produced.
+      **Numerically explored (not guessed) which perturbation scenario
+      produces a clean, decisive single-outlier signature** for the real
+      m0-m4 constellation before writing the outlier-detection test --
+      several bad-fiducial-index/magnitude combinations either failed
+      correspondence resolution's own margin gate first, or spread error
+      too broadly across all 5 points (an affine fit with only 5 points
+      has very little redundancy to localize one bad measurement -- the
+      same underlying phenomenon already documented for LOO-CV in the
+      2026-10-20 Notes entry). Perturbing "m0_40X_cross_center" (the
+      centroid-closest point) by (+500,-500) was confirmed to produce a
+      clean, correctly-identified outlier and was used for the test.
+      4 new tests in test_qc.py for `find_residual_outlier` itself
+      (single-standout-detected, all-similar-returns-None,
+      generally-bad-fit-returns-None, too-few-points-raises).
+      Full suite (at this point): 153/153 passing; `black .` reported no
+      changes needed.
+- [x] 2.9 FOLLOW-UP CORRECTION (same session, immediately after the above)
+      -- **`find_residual_outlier` was REDESIGNED after a real structural
+      blind spot was discovered via direct numeric exploration against
+      the real m0-m4 constellation, prompted by the user asking for
+      concrete evidence of what magnitude of error the detector could
+      actually catch, rather than accepting a vague "it works"
+      assurance.** Full story:
+      1. User asked how large a fiducial deviation had to be before the
+         outlier detector (and, separately, LOO-CV) would flag it. Initial
+         exploration showed the ORIGINAL median/MAD-based
+         `find_residual_outlier` (comparing each point's own residual
+         under the FULL fit) required an implausibly large ~500-700
+         micrometer error (~8-10% of the entire constellation's physical
+         span) to fire reliably for the one fiducial it HAD been tested
+         against (m0, the point closest to the centroid).
+      2. User then asked the key follow-up: do the OTHER existing checks
+         (LOO-CV, direct transformed-vs-measured comparison) have the
+         same insensitivity? Testing this directly (a full sweep of all 5
+         fiducials x multiple perturbation magnitudes, output as a table)
+         revealed something more serious than a calibration question: the
+         ORIGINAL outlier detector **only ever fired for m0 -- NEVER for
+         any of the other 4 (corner) fiducials, at ANY magnitude tested,
+         up to 700 micrometers.** This is a structural blind spot, not a
+         threshold-tuning issue: perturbing a corner fiducial distorts the
+         FITTED TRANSFORM ITSELF (since the bad point still participates
+         in the least-squares fit alongside 3 good corners), smearing
+         elevated residual across multiple points rather than isolating
+         it on the bad one. LOO-CV, by contrast, showed clear, steadily-
+         growing signal for EVERY fiducial at every tested magnitude --
+         it does NOT share this blind spot, because it directly measures
+         held-out prediction error rather than relying on the current
+         fit's own residual distribution.
+      3. User asked whether substituting LOO-CV's own per-point errors as
+         the input to the SAME median/MAD statistical rule would fix it.
+         Tested directly: it did NOT -- it just shifted WHICH single point
+         could be detected (m4 instead of m0), still blind to the other
+         4. This confirmed the flaw was in the STATISTICAL COMPARISON
+         approach itself, not merely which residual numbers were fed into
+         it.
+      4. This prompted implementing the actual approach already described
+         in the plan's own Section 3.1 text ("refit the transform
+         excluding that fiducial and report the RMS improvement") instead
+         of the ad-hoc statistical rule. **New `find_residual_outlier`
+         signature**: takes `candidate_points, reference_points` (not a
+         bare residuals dict) -- for EACH point, refits the transform
+         EXCLUDING it (`fit_affine_transform`, already-built) and computes
+         the RMS of the REMAINING points under that refit
+         (`compute_residuals`, already-built); the point whose exclusion
+         yields the lowest remaining RMS is reported as a decisive
+         outlier only if that RMS is at least `decisive_ratio` (default
+         3.0) times smaller than the second-best exclusion's RMS. This
+         works by construction: excluding the TRUE bad point removes the
+         only error source (remaining RMS -> ~0); excluding any GOOD
+         point still leaves the bad point's error in the fit (remaining
+         RMS stays high).
+      5. **Verified numerically, exhaustively, BEFORE committing to the
+         new design** (via throwaway /tmp scripts, deleted after use, per
+         this project's established process convention): all 5 fiducials
+         x perturbations down to 10 micrometers ALL correctly identified
+         with a large decisive margin; a clean noise-free fit correctly
+         returns None; generally-noisy-fits-with-no-single-culprit (both
+         a uniform-small-jitter case and a direct re-test of the
+         ORIGINAL near-ambiguous case) correctly return None.
+      6. `tests/test_qc.py` rewritten: `test_find_residual_outlier_detects_bad_fiducial_at_every_position`
+         is now a `@pytest.mark.parametrize("bad_index", [0,1,2,3,4])`
+         test (mirroring the exact pattern already established for LOO-CV
+         in the 2026-10-20 Notes entry) -- this is THE test that would
+         have caught the original blind spot immediately, had it existed
+         from the start; a key lesson for future QC-check test design.
+         Uses a modest 20-micrometer perturbation (not an extreme value)
+         to confirm realistic sensitivity. 5 tests total (was 4):
+         all-5-positions (parametrized), clean-fit-returns-None,
+         generally-noisy-returns-None, too-few-points-raises,
+         mismatched-lengths-raises.
+      7. `tests/test_cli.py`'s `test_run_preview_qc_identifies_injected_bad_fiducial_by_name`
+         rewritten to perturb a CORNER fiducial (m2, not m0) by a modest
+         20 micrometers (not the original 500) -- directly demonstrating
+         the blind-spot fix at a realistic magnitude, not merely
+         retained as a passing-by-coincidence large-magnitude test.
+      8. `cli.py`'s `run_preview_qc` updated to call the new
+         `find_residual_outlier(resolved.resolved_candidates,
+         intended_fiducials)` signature (previously built a
+         `residuals_by_name` dict first; that intermediate dict is no
+         longer needed since the new function does its own refitting
+         internally).
+      9. `qc.py`'s module docstring rewritten with the full design-history
+         explanation (why the simpler approach was abandoned, what the
+         new approach is, and a pointer to this PROGRESS.md entry) --
+         written specifically so a future reader does NOT rediscover this
+         same blind spot by re-deriving a simpler-looking approach from
+         the plan's prose alone.
+      **Full suite after this correction: 158/158 passing** (153 + 5 new
+      qc.py tests, 9 total in test_qc.py vs. the original 4 -- no tests
+      were net-removed, one existing cli.py test was modified in place,
+      not added/removed). `black .` reformatted test_qc.py and cli.py (no
+      logic changes beyond the signature/call-site updates described
+      above); re-verified green after formatting.
+      **Process lesson, explicitly reinforced by this exchange**: a
+      plausible-sounding, successfully-passing-its-own-test QC check can
+      still have a serious, undetected blind spot if its test suite only
+      exercises ONE scenario (here: one specific fiducial position) --
+      this is precisely why the project's established pattern of
+      parametrizing checks across ALL fiducial positions (first used for
+      LOO-CV, 2026-10-20) matters, and why a direct, specific, numbers-
+      based user question ("how far does it have to deviate, show me")
+      was far more effective at surfacing this than continuing to accept
+      a general "yes it works" claim.
+      **THIS COMPLETES PHASE 2 IN FULL** (items 2.1-2.9 all done).
+      **NEXT: Phase 3** (Section 4.4) -- qc.py's remaining checks
+      (3.1's full check_residuals CheckResult machinery -- NOTE:
+      find_residual_outlier from THIS item is the outlier-identification
+      piece 3.1 needs; don't re-implement it -- 3.1.1, 3.2-3.6),
+      plotting.py (3.7), reporting.py (3.8), integration tests (3.9),
+      final consolidation (3.10).
 
 ## Phase 3 — Automated quality control layer
 - [ ] 3.1 Residual QC checks

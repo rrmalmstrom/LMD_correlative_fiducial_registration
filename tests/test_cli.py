@@ -11,7 +11,11 @@ from pathlib import Path
 
 import pytest
 
-from lmd_fiducial_matching.cli import build_arg_parser, run_registration
+from lmd_fiducial_matching.cli import (
+    build_arg_parser,
+    run_registration,
+    run_preview_qc,
+)
 from lmd_fiducial_matching.parsers import parse_palmrobo
 
 FIXTURES_DIR = Path(__file__).parent / "fixtures"
@@ -291,3 +295,141 @@ def test_phase_2_integration_palmrobo_lmd_fiducials_plus_generic_csv_instrument(
     assert target_points["ROI_1"].y == pytest.approx(26.0, abs=0.5)
     assert target_points["ROI_2"].x == pytest.approx(14.0, abs=0.5)
     assert target_points["ROI_2"].y == pytest.approx(27.5, abs=0.5)
+
+
+# ---------------------------------------------------------------------------
+# 2.9 run_preview_qc -- early checkpoint, run while still on the non-LMD
+# instrument, using intended/etched fiducials as the stand-in reference.
+# No LMD output file is produced; only a text report string is returned.
+# ---------------------------------------------------------------------------
+
+
+def test_run_preview_qc_raises_immediately_on_duplicate_target_name(tmp_path):
+    """Name validation must fire BEFORE any fitting/diagnostic work --
+    the earliest point in the whole workflow such a problem can be
+    caught, while the sample is still mounted (plan Section 2.9).
+    """
+    intended_fiducials_path = FIXTURES_DIR / "palmrobo_fiducials_only.txt"
+    instrument_path = tmp_path / "instrument.csv"
+    instrument_path.write_text(
+        "name,x,y\n"
+        "FID0,0,0\nFID1,1,0\nFID2,2,0\nFID3,3,0\nFID4,4,0\n"
+        "DUPLICATE,10,10\nDUPLICATE,20,20\n"
+    )
+    config_path = _write_config(tmp_path)
+
+    with pytest.raises(ValueError, match="DUPLICATE"):
+        run_preview_qc(
+            instrument_path=instrument_path,
+            instrument_type="generic_csv",
+            intended_fiducials_path=intended_fiducials_path,
+            config_path=config_path,
+            target_radius=15,
+            prompt_fn=lambda message: True,
+        )
+
+
+def test_run_preview_qc_identifies_injected_bad_fiducial_by_name(tmp_path):
+    """A deliberately injected bad fiducial measurement (one position
+    perturbed away from where the intended/etched reference says it
+    should be) must be identified BY NAME as a residual outlier.
+
+    Perturbs "m2_40X_cross_center" (index 2, a CORNER fiducial, NOT the
+    centroid-closest point) by a modest (+20, -20) micrometers -- this
+    specific combination was chosen DELIBERATELY to demonstrate the
+    current find_residual_outlier design (qc.py, "refit excluding each
+    point" approach) works at a realistic small magnitude for a corner
+    fiducial. An EARLIER, superseded implementation (simple median/MAD
+    comparison of each point's own residual under the full fit) was found
+    via direct numeric exploration to have a structural blind spot: it
+    only ever worked when the bad point happened to be the
+    centroid-closest one (m0) -- for any of the 4 corner fiducials,
+    injecting a bad measurement distorted the fitted transform itself and
+    smeared elevated residual across multiple points instead of isolating
+    it. See qc.py's module docstring and PROGRESS.md for the full
+    numeric exploration log that led to the current design.
+    """
+    intended_fiducials_path = FIXTURES_DIR / "palmrobo_fiducials_only.txt"
+    intended = parse_palmrobo(intended_fiducials_path)
+
+    rows = []
+    for i, p in enumerate(intended):
+        x, y = (p.x + 20.0, p.y - 20.0) if i == 2 else (p.x, p.y)
+        rows.append(f"{p.name},{x},{y}")
+    instrument_path = tmp_path / "instrument.csv"
+    instrument_path.write_text("name,x,y\n" + "\n".join(rows) + "\n")
+
+    config_path = _write_config(tmp_path)
+
+    report = run_preview_qc(
+        instrument_path=instrument_path,
+        instrument_type="generic_csv",
+        intended_fiducials_path=intended_fiducials_path,
+        config_path=config_path,
+        target_radius=15,
+        prompt_fn=lambda message: True,
+    )
+
+    assert "m2_40X_cross_center" in report
+    assert "OUTLIER" in report
+
+
+def test_run_preview_qc_warns_on_high_loo_cv_with_no_outlier(tmp_path):
+    """A SMALL, UNIFORM nonlinear distortion (no single fiducial residual
+    standout) that still produces a high LOO-CV error must be reported
+    plainly, WITHOUT claiming a diagnosis (plan Section 2.9's explicit
+    "no-outlier-found-but-still-over-tolerance" case).
+    """
+    intended_fiducials_path = FIXTURES_DIR / "palmrobo_fiducials_only.txt"
+    intended = parse_palmrobo(intended_fiducials_path)
+
+    # Apply a small per-point nonlinear jitter (different for every point,
+    # small enough that none individually reads as an outlier, but large
+    # enough relative to a tiny target_radius to blow LOO-CV past it).
+    jitters = [(3, 2), (-2, 4), (4, -3), (-3, -2), (2, 3)]
+    rows = []
+    for i, p in enumerate(intended):
+        dx, dy = jitters[i]
+        rows.append(f"{p.name},{p.x + dx},{p.y + dy}")
+    instrument_path = tmp_path / "instrument.csv"
+    instrument_path.write_text("name,x,y\n" + "\n".join(rows) + "\n")
+
+    config_path = _write_config(tmp_path)
+
+    report = run_preview_qc(
+        instrument_path=instrument_path,
+        instrument_type="generic_csv",
+        intended_fiducials_path=intended_fiducials_path,
+        config_path=config_path,
+        target_radius=0.5,  # deliberately tiny, to force an over-tolerance warning
+        prompt_fn=lambda message: True,
+    )
+
+    assert "No single fiducial's residual stands out" in report
+    assert "WARNING" in report
+    assert "cannot determine" in report
+
+
+def test_run_preview_qc_produces_no_lmd_output_file(tmp_path):
+    """This entry point produces NO LMD output file -- there is nothing
+    to cut yet (plan Section 2.9). Uses the matching fixture pair (2.8's
+    identity-transform scenario) so correspondence resolves cleanly,
+    isolating this test to the "no file written" assertion rather than
+    coupling it to a specific correspondence/residual scenario.
+    """
+    intended_fiducials_path = FIXTURES_DIR / "palmrobo_matching_generic_instrument.txt"
+    instrument_path = FIXTURES_DIR / "generic_instrument.csv"
+    config_path = _write_config(tmp_path)
+
+    before = set(tmp_path.iterdir())
+    run_preview_qc(
+        instrument_path=instrument_path,
+        instrument_type="generic_csv",
+        intended_fiducials_path=intended_fiducials_path,
+        config_path=config_path,
+        target_radius=15,
+        prompt_fn=lambda message: True,
+    )
+    after = set(tmp_path.iterdir())
+
+    assert after == before  # no new files written anywhere
