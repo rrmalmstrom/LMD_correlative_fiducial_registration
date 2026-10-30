@@ -919,7 +919,32 @@ of the above. NEXT: Phase 2, starting with item 2.1 (YAML config module))
       an end-to-end test confirming real `leave_one_out_cv` output is
       actually compatible with this signature). Full suite: 174/174
       passing; `black .` reformatted test_qc.py only, re-verified green.
-- [ ] 3.3 Transform-parameter sanity checks
+- [x] 3.3 Transform-parameter sanity checks (DONE, 2026-10-30, SPLIT INTO
+      TWO FUNCTIONS -- see the dated Notes entry below for the full
+      design discussion, resolved via explicit user discussion before any
+      code was written). The plan's original single-function design
+      conflated two checks with two different, FIXED severities: scale/
+      rotation/shear range violations (serious, "fail") vs. a flip-vs-
+      expected_flip mismatch (explicitly only "warn" per the plan's own
+      text). Split into `check_transform_sanity(transform, config) ->
+      CheckResult` (scale/rotation/shear only, always severity="fail")
+      and `check_flip_expectation(transform, config) -> CheckResult`
+      (flip vs. config["expected_flip"], always severity="warn") -- both
+      in qc.py, mirroring the fixed-severity pattern already established
+      by check_residuals/check_zero_targets. **UNITS NOTE**:
+      `TransformResult.rotation`/`.shear` are in RADIANS but
+      `rotation_range`/`shear_range` in config are DEGREES --
+      `check_transform_sanity` converts radians->degrees via
+      `math.degrees()` before comparing; tested explicitly with a
+      dedicated conversion test. **Open calibration note documented**:
+      the example config's `rotation_range: [-180, 180]` spans the ENTIRE
+      possible range of a 2D rotation and can therefore NEVER fail as
+      shipped -- this is a no-op placeholder, not a validated default;
+      added an explicit warning comment in
+      config/qc_thresholds.example.yaml next to `rotation_range` and
+      updated the plan (Section 4.4 item 3.3) with the same callout. 8
+      new tests in tests/test_qc.py. Full suite: 182/182 passing;
+      `black .` reformatted test_qc.py only, re-verified green.
 - [ ] 3.4 Degeneracy/collinearity check
 - [ ] 3.5 Output-domain bounds check
 - [ ] 3.6 QC aggregation & enforcement
@@ -2004,3 +2029,95 @@ of the above. NEXT: Phase 2, starting with item 2.1 (YAML config module))
   design-split question expected here, since `TransformResult` is already
   a plain NamedTuple with the needed fields, not something requiring a
   separate "heavy computation" step the way outlier-finding or LOO-CV do.
+- **2026-10-30 (continued) -- item 3.3 implemented, but the prediction in
+  the entry immediately above ("no new design-split question expected
+  here") turned out to be WRONG -- a real, different kind of design
+  question surfaced and was resolved via explicit user discussion before
+  any code was written.** Unlike 3.1's split (a signature/data-shape
+  conflict) or 3.2 (no conflict at all), 3.3's issue was a SEVERITY
+  conflict: the plan's single-function design covers two genuinely
+  different problems with two different, PLAN-SPECIFIED FIXED severities
+  -- scale/rotation/shear range violations are described as a serious
+  problem (consistent with 3.1/3.2's "fail" category), while a flip-vs-
+  expected_flip mismatch is explicitly described as escalating only to a
+  warning. A single `CheckResult` can only carry one severity, and this
+  module's established pattern (every check so far) treats severity as a
+  STATIC property of which check a function IS, not something that
+  changes based on what it happens to find on a given call. Making
+  severity depend on which sub-condition fired would have been a new,
+  inconsistent precedent.
+  **User's question-driven process, notable for this session:** rather
+  than immediately picking an option, the user first asked for the
+  tradeoff to be re-explained in plain, non-technical language (the first
+  explanation used terms like "signature"/"severity" without grounding
+  them), then asked THREE genuinely clarifying questions before deciding
+  anything: (1) does this check actually consult the YAML config to know
+  what's "expected" for a given instrument -- confirmed yes, via the
+  already-established `expected_flip` config mechanism (Section 1.2.1/
+  1.2.2); (2) how could a rotation be "unbelievable" at all, and what are
+  the actual criteria -- answered honestly: the code has NO built-in
+  physics knowledge, it purely compares the fitted value against whatever
+  `rotation_range`/`scale_range`/`shear_range` a human configured; (3)
+  this led directly to discovering and disclosing, UNPROMPTED by the
+  user's original question, that the example config's own
+  `rotation_range: [-180, 180]` is a literal no-op (it spans the entire
+  mathematically possible range of a 2D rotation, so nothing can ever
+  fall outside it) -- a real, previously-undocumented gap found only
+  because the user kept asking "how, concretely, does this work" instead
+  of accepting a general description.
+  **Decision**: user explicitly said "I don't care if we split it into
+  two checks" -- confirmed as approval for Option B (two functions).
+  **Implementation**: `check_transform_sanity(transform, config) ->
+  CheckResult` (scale/rotation/shear only, always `severity="fail"`) and
+  `check_flip_expectation(transform, config) -> CheckResult` (flip vs.
+  `config["expected_flip"]`, always `severity="warn"`) -- both appended
+  to qc.py after `check_loo_cv`. **A second, independent implementation
+  detail surfaced and was resolved while reading the actual code (not
+  guessed at)**: `TransformResult.rotation`/`.shear` are documented in
+  `core.py` as being in RADIANS, but the config schema (plan Section 2.1,
+  `config/qc_thresholds.example.yaml`) documents `rotation_range`/
+  `shear_range` in DEGREES -- confirmed by directly reading both
+  docstrings side-by-side before writing any comparison logic.
+  `check_transform_sanity` converts via `math.degrees()` before
+  comparing; a DEDICATED test
+  (`test_check_transform_sanity_converts_radians_to_degrees_before_comparing`)
+  uses a rotation value specifically chosen to PASS if compared as raw
+  radians against a tight degree-based range but correctly FAIL once
+  properly converted -- proving real unit conversion is happening, not
+  just "looks right" on an ambiguous case.
+  **Plan and config documentation updated per the discussion**: plan
+  Section 4.4 item 3.3 rewritten with the full design-correction note
+  (split rationale + the rotation_range no-op finding); `config/
+  qc_thresholds.example.yaml` given an explicit multi-line warning
+  comment directly above `rotation_range` explaining it currently cannot
+  fail and must be narrowed to the real instrument's expected mounting
+  tolerance before use.
+  **8 new tests** in tests/test_qc.py: `check_transform_sanity`
+  normal-pass, units-mismatch-scale-fails (~1000x scale, naming "units"
+  in the message), excessive-shear-fails, the radians-to-degrees
+  conversion test described above, and a severity-always-"fail" test;
+  `check_flip_expectation` flip-matches-passes (tested both
+  False-vs-False and True-vs-True/expected_flip=true cases in one test),
+  flip-disagrees-fails, and a severity-always-"warn" test.
+  **Full suite: 182/182 passing** (174 + 8); `black .` reformatted
+  tests/test_qc.py only, re-verified green.
+  **Process lesson reinforced**: this is the second time this session
+  (after 3.1's signature conflict) that a plan item's literal text didn't
+  survive first contact with this module's own established conventions --
+  reinforcing that each new check should be checked against the PATTERN
+  already set by prior checks, not just implemented from the plan's prose
+  in isolation. It's also a concrete example of how a user's insistence
+  on concrete, plain-language "how does this actually work, what are the
+  real criteria" questions surfaced a real, independent documentation gap
+  (the rotation_range no-op) that would NOT have been found by simply
+  answering the original severity-split question alone.
+  **NEXT: item 3.4** (`check_geometry_degeneracy`) -- computes a
+  collinearity/condition-number measure from the fiducial point set
+  BEFORE fitting, flagging fragile/near-collinear or clustered
+  configurations against `config.max_condition_number`. Likely a PURE
+  judgment-plus-computation function over raw fiducial Point lists (the
+  condition-number computation itself is cheap/direct from coordinates,
+  unlike outlier-finding or LOO-CV's refitting -- probably does not need
+  the same heavy/pure split as 3.1/3.2). Worth confirming against
+  `np.linalg.cond` or an equivalent on the design matrix, consistent with
+  the plan's own suggested approach, before implementing.

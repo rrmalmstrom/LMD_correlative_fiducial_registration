@@ -49,11 +49,13 @@ See PROGRESS.md for the full numeric exploration log.
 
 from __future__ import annotations
 
+import math
 from typing import NamedTuple
 
 from lmd_fiducial_matching.core import (
     LooCvResult,
     Point,
+    TransformResult,
     compute_residuals,
     fit_affine_transform,
 )
@@ -360,4 +362,139 @@ def check_loo_cv(
             "threshold": threshold,
             "per_point_errors": dict(loo_result.per_point_errors),
         },
+    )
+
+
+def check_transform_sanity(transform: TransformResult, config: dict) -> CheckResult:
+    """Judge whether the fitted transform's scale/rotation/shear look
+    physically plausible (plan Section 3.3).
+
+    **Design note (split from the plan's original single-function
+    design):** the plan originally described one function covering BOTH
+    scale/rotation/shear sanity AND a flip-vs-expected_flip check, but
+    these have two different, FIXED severities (scale/rotation/shear
+    violations are a serious "fail"-category problem; a flip mismatch is
+    explicitly only a "warn"). Since a single CheckResult carries only one
+    severity, and making severity depend on which sub-condition fired
+    would break the "severity is a static per-check property" pattern
+    already established by every other Section 3.1/3.1.1/3.2 check, this
+    was split into two independent functions -- this one (always
+    severity="fail") and `check_flip_expectation` (always
+    severity="warn") below. See PROGRESS.md for the full discussion.
+
+    `config` must contain `scale_range`, `rotation_range`, `shear_range`
+    (all as [min, max] pairs). `rotation_range`/`shear_range` are
+    expressed in DEGREES (plan Section 2.1, config/qc_thresholds.example.yaml)
+    -- but `transform.rotation`/`transform.shear` are in RADIANS (per
+    TransformResult's own docstring), so this function converts
+    radians->degrees before comparing.
+
+    An out-of-range scale is flagged as "likely units mismatch or parsing
+    bug" (plan Section 1.3's units-detection strategy -- e.g. an
+    instrument accidentally reporting nanometers where micrometers are
+    expected produces a ~1000x scale). An out-of-range shear is flagged
+    as "non-orthogonal axes."
+
+    `severity` is always "fail" -- an implausible scale/rotation/shear is
+    a serious, blocking problem (plan Section 3.6), regardless of the
+    current `passed` value.
+    """
+    scale_min, scale_max = config["scale_range"]
+    rotation_min_deg, rotation_max_deg = config["rotation_range"]
+    shear_min_deg, shear_max_deg = config["shear_range"]
+
+    sx, sy = transform.scale
+    rotation_deg = math.degrees(transform.rotation)
+    shear_deg = math.degrees(transform.shear)
+
+    problems = []
+
+    if not (scale_min <= sx <= scale_max) or not (scale_min <= sy <= scale_max):
+        problems.append(
+            f"scale ({sx:.4g}, {sy:.4g}) is outside the configured range "
+            f"[{scale_min:.4g}, {scale_max:.4g}] -- likely a units "
+            "mismatch or parsing bug."
+        )
+
+    if not (rotation_min_deg <= rotation_deg <= rotation_max_deg):
+        problems.append(
+            f"rotation ({rotation_deg:.4g} deg) is outside the configured "
+            f"range [{rotation_min_deg:.4g}, {rotation_max_deg:.4g}] deg."
+        )
+
+    if not (shear_min_deg <= shear_deg <= shear_max_deg):
+        problems.append(
+            f"shear ({shear_deg:.4g} deg) is outside the configured range "
+            f"[{shear_min_deg:.4g}, {shear_max_deg:.4g}] deg -- likely "
+            "non-orthogonal axes."
+        )
+
+    details = {
+        "scale": (sx, sy),
+        "rotation_deg": rotation_deg,
+        "shear_deg": shear_deg,
+        "scale_range": [scale_min, scale_max],
+        "rotation_range_deg": [rotation_min_deg, rotation_max_deg],
+        "shear_range_deg": [shear_min_deg, shear_max_deg],
+    }
+
+    if problems:
+        return CheckResult(
+            passed=False,
+            severity="fail",
+            message="Transform sanity check failed: " + " ".join(problems),
+            details=details,
+        )
+
+    return CheckResult(
+        passed=True,
+        severity="fail",
+        message=(
+            f"Transform parameters look plausible: scale=({sx:.4g}, "
+            f"{sy:.4g}), rotation={rotation_deg:.4g} deg, "
+            f"shear={shear_deg:.4g} deg."
+        ),
+        details=details,
+    )
+
+
+def check_flip_expectation(transform: TransformResult, config: dict) -> CheckResult:
+    """Judge whether the fitted transform's detected reflection
+    (`flip_detected`) matches the operator-configured expectation for
+    this instrument (plan Sections 1.2.1, 2.1, 3.3).
+
+    Split out from `check_transform_sanity` (see that function's
+    docstring for the full design-correction discussion) because this
+    check is always severity="warn" -- a flip mismatch is informational,
+    never a hard block on its own (an instrument that legitimately images
+    from the opposite side of the slide should set `expected_flip: true`
+    so its routine mirrored constellation doesn't produce a spurious
+    warning on every run).
+
+    `config` must contain `expected_flip` (bool).
+    """
+    expected = config["expected_flip"]
+    actual = transform.flip_detected
+    passed = actual == expected
+
+    if passed:
+        message = (
+            f"Flip detection ({actual}) matches the configured expectation "
+            f"for this instrument (expected_flip={expected})."
+        )
+    else:
+        message = (
+            f"Flip detection ({actual}) does NOT match the configured "
+            f"expectation for this instrument (expected_flip={expected}). "
+            "If this instrument legitimately images from the opposite "
+            "side of the slide, update its config's expected_flip; "
+            "otherwise this may indicate a real problem (e.g. wrong "
+            "slide orientation)."
+        )
+
+    return CheckResult(
+        passed=passed,
+        severity="warn",
+        message=message,
+        details={"flip_detected": actual, "expected_flip": expected},
     )

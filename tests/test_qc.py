@@ -51,14 +51,17 @@ import pytest
 from lmd_fiducial_matching.core import (
     LooCvResult,
     Point,
+    TransformResult,
     leave_one_out_cv,
     resolve_fiducial_correspondence,
 )
 from lmd_fiducial_matching.parsers import parse_palmrobo
 from lmd_fiducial_matching.qc import (
     CheckResult,
+    check_flip_expectation,
     check_loo_cv,
     check_residuals,
+    check_transform_sanity,
     check_zero_targets,
     find_residual_outlier,
 )
@@ -392,3 +395,133 @@ def test_check_loo_cv_uses_real_leave_one_out_cv_output_end_to_end():
     loo_result = leave_one_out_cv(_INTENDED, _INTENDED)
     result = check_loo_cv(loo_result, target_radius=1000, tolerance_fraction=1.0)
     assert result.passed is True  # noise-free self-comparison -> ~0 error
+
+
+# ---------------------------------------------------------------------------
+# 3.3 -- check_transform_sanity + check_flip_expectation (SPLIT, see
+# plan Section 4.4 item 3.3's design-correction note and PROGRESS.md for
+# the full discussion resolved before this code was written)
+# ---------------------------------------------------------------------------
+# The plan's original single-function design conflated two checks with two
+# different, FIXED severities: scale/rotation/shear range violations are a
+# serious "fail"-category problem (consistent with 3.1/3.2), while a flip-
+# vs-expected_flip mismatch is explicitly described as escalating only to a
+# "warn". Since a single CheckResult can only carry one severity, and
+# making severity depend on WHICH sub-condition triggered would break the
+# "severity is a static per-check property" pattern already established,
+# this was split into two independent functions, each with a fixed
+# severity, exactly like check_residuals (fail) and check_zero_targets
+# (warn) above.
+#
+# UNITS NOTE: TransformResult.rotation/.shear are in RADIANS (per core.py's
+# own docstring), but the config's rotation_range/shear_range are
+# documented (plan Section 2.1, config/qc_thresholds.example.yaml) in
+# DEGREES -- check_transform_sanity must convert radians->degrees before
+# comparing against the configured range. Tested explicitly below.
+
+_SANITY_CONFIG = {
+    "scale_range": [0.001, 1000.0],
+    "rotation_range": [-180.0, 180.0],
+    "shear_range": [-45.0, 45.0],
+    "expected_flip": False,
+}
+
+
+def _transform(scale=(1.0, 1.0), rotation=0.0, shear=0.0, flip_detected=False):
+    """Build a minimal TransformResult for check_transform_sanity /
+    check_flip_expectation tests -- `matrix` is irrelevant to these checks
+    (they only read scale/rotation/shear/flip_detected), so a dummy
+    identity-like matrix is used throughout.
+    """
+    import numpy as np
+
+    return TransformResult(
+        matrix=np.eye(3),
+        scale=scale,
+        rotation=rotation,
+        shear=shear,
+        flip_detected=flip_detected,
+    )
+
+
+def test_check_transform_sanity_passes_for_normal_values():
+    transform = _transform(scale=(1.2, 1.1), rotation=0.1, shear=0.02)
+    result = check_transform_sanity(transform, _SANITY_CONFIG)
+    assert result.passed is True
+
+
+def test_check_transform_sanity_fails_on_units_mismatch_scale():
+    """A ~1000x scale (e.g. instrument reporting nanometers where
+    micrometers expected, per plan Section 1.3's units-detection
+    strategy) must be flagged as a likely units mismatch.
+    """
+    transform = _transform(scale=(1200.0, 1150.0), rotation=0.1, shear=0.02)
+    result = check_transform_sanity(transform, _SANITY_CONFIG)
+    assert result.passed is False
+    assert "units" in result.message.lower()
+
+
+def test_check_transform_sanity_fails_on_excessive_shear():
+    import math
+
+    transform = _transform(
+        scale=(1.0, 1.0), rotation=0.0, shear=math.radians(60.0)
+    )  # 60 deg > 45 deg config limit
+    result = check_transform_sanity(transform, _SANITY_CONFIG)
+    assert result.passed is False
+    assert "shear" in result.message.lower() or "orthogonal" in result.message.lower()
+
+
+def test_check_transform_sanity_converts_radians_to_degrees_before_comparing():
+    """A rotation of 0.1 radians (~5.7 degrees) must be compared against
+    the DEGREE-based rotation_range correctly -- NOT compared as if 0.1
+    were itself in degrees (which would also trivially pass, so this test
+    uses a value that would FAIL if the radian value were compared
+    directly against a tighter degree-based range, proving real unit
+    conversion is happening).
+    """
+    import math
+
+    tight_config = {
+        "scale_range": [0.001, 1000.0],
+        "rotation_range": [-10.0, 10.0],  # degrees
+        "shear_range": [-45.0, 45.0],
+        "expected_flip": False,
+    }
+    # 20 degrees in radians is ~0.349 -- well within [-10,10] if (wrongly)
+    # compared as raw radians against a degree-range, but correctly FAILS
+    # once properly converted to actual degrees.
+    transform = _transform(rotation=math.radians(20.0))
+    result = check_transform_sanity(transform, tight_config)
+    assert result.passed is False
+
+
+def test_check_transform_sanity_severity_is_always_fail_category():
+    passing = check_transform_sanity(_transform(), _SANITY_CONFIG)
+    failing = check_transform_sanity(_transform(scale=(5000.0, 5000.0)), _SANITY_CONFIG)
+    assert passing.severity == "fail"
+    assert failing.severity == "fail"
+
+
+def test_check_flip_expectation_passes_when_flip_matches_expectation():
+    transform = _transform(flip_detected=False)
+    result = check_flip_expectation(transform, _SANITY_CONFIG)
+    assert result.passed is True
+
+    flip_expected_config = {**_SANITY_CONFIG, "expected_flip": True}
+    transform_flipped = _transform(flip_detected=True)
+    result2 = check_flip_expectation(transform_flipped, flip_expected_config)
+    assert result2.passed is True
+
+
+def test_check_flip_expectation_fails_when_flip_disagrees_with_expectation():
+    transform = _transform(flip_detected=True)
+    result = check_flip_expectation(transform, _SANITY_CONFIG)  # expected_flip=False
+    assert result.passed is False
+
+
+def test_check_flip_expectation_severity_is_always_warn_category():
+    passing = check_flip_expectation(_transform(flip_detected=False), _SANITY_CONFIG)
+    failing = check_flip_expectation(_transform(flip_detected=True), _SANITY_CONFIG)
+    assert passing.severity == "warn"
+    assert failing.severity == "warn"

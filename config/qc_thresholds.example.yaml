@@ -31,6 +31,13 @@ defaults:
 
   # Recovered affine-transform parameter sanity ranges.
   scale_range: [0.001, 1000.0]
+  # WARNING: [-180, 180] spans the ENTIRE mathematically possible range of
+  # a 2D rotation angle -- as shipped, this bound can NEVER fail/flag
+  # anything, regardless of the real recovered rotation. This is a no-op
+  # placeholder, not a validated default -- narrow it to the specific
+  # instrument's actual expected mounting tolerance (e.g. "always within
+  # ~5 degrees of the LMD axes") before check_transform_sanity's rotation
+  # check can catch anything meaningful for that instrument.
   rotation_range: [-180.0, 180.0]
   shear_range: [-45.0, 45.0]
 
