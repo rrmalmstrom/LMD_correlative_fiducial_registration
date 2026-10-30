@@ -872,8 +872,33 @@ of the above. NEXT: Phase 2, starting with item 2.1 (YAML config module))
       final consolidation (3.10).
 
 ## Phase 3 — Automated quality control layer
-- [ ] 3.1 Residual QC checks
-- [ ] 3.1.1 Zero-target warning check
+- [x] 3.1 Residual QC checks (DONE, 2026-10-30 -- see the dated Notes
+      entry below for the full design discussion). `CheckResult`
+      (NamedTuple: passed, severity, message, details) added to qc.py.
+      `check_residuals(per_point_residuals, rms, config, outlier_name) ->
+      CheckResult` is a PURE judgment function over already-computed
+      numbers -- it does NOT take raw Point lists and does NOT refit
+      anything itself; `outlier_name` (from `find_residual_outlier`,
+      already built in 2.9) is computed by the CALLER and passed in. This
+      deliberately deviates from the plan's literal 3-argument signature
+      (`per_point_residuals, rms, config`) -- see the dated Notes entry
+      for why, resolved via explicit user discussion before any code was
+      written, by analogy to how `check_loo_cv`/`leave_one_out_cv` (3.2)
+      already splits the same way. `severity` is always "fail" for this
+      check (a STATIC category, not a restatement of `passed` -- mirrors
+      3.1.1's always-"warn" zero-target check). Three distinct outcomes:
+      clean pass, single-outlier-identified-by-name failure (even if
+      overall RMS looks fine), and generally-bad-fit failure (high RMS,
+      no single culprit). 6 new tests in tests/test_qc.py (1 CheckResult
+      shape test + 5 check_residuals branch tests). Full suite: 164/164
+      passing; `black .` reformatted test_qc.py only, re-verified green.
+- [x] 3.1.1 Zero-target warning check (DONE, 2026-10-30 -- see the dated
+      Notes entry below). `check_zero_targets(targets) -> CheckResult`
+      added to qc.py: ALWAYS `severity="warn"` (never hard-blocks output
+      on its own, per Section 3.6), regardless of whether it triggers --
+      a calibration-only run (zero targets) is a legitimate, intentional
+      use case. 3 new tests in tests/test_qc.py. Full suite: 167/167
+      passing; `black .` reformatted test_qc.py only, re-verified green.
 - [ ] 3.2 LOO-CV QC reporting
 - [ ] 3.3 Transform-parameter sanity checks
 - [ ] 3.4 Degeneracy/collinearity check
@@ -881,6 +906,14 @@ of the above. NEXT: Phase 2, starting with item 2.1 (YAML config module))
 - [ ] 3.6 QC aggregation & enforcement
 - [ ] 3.7 Matplotlib QC plot
 - [ ] 3.8 Markdown QC report generator
+- [ ] 3.8.1 Upgrade `lmd-preview-qc` to use the new Markdown/plot reporting
+      (NEW item, added 2026-10-30 during Phase 3 kickoff discussion -- see
+      the dated Notes entry below for the full discussion. Section 2.9's
+      own text always said the preview report should use "the same
+      Markdown/terminal format as the main QC report (3.8)," but this
+      couldn't be built during Phase 2 since reporting.py/plotting.py
+      didn't exist yet -- `run_preview_qc` currently hand-assembles a
+      plain-text string. This item closes that gap once 3.7/3.8 exist.)
 - [ ] 3.9 Phase 3 integration tests
 - [ ] 3.10 Final consolidation
 
@@ -1775,3 +1808,137 @@ of the above. NEXT: Phase 2, starting with item 2.1 (YAML config module))
   corrected, final methodology and results -- the flawed intermediate
   attempts were not to be shown/relied upon as conclusions, only used
   internally to arrive at a valid final method.
+- **2026-10-30 (continued) -- Phase 3 kickoff discussion; one new plan item
+  added (3.8.1) before any Phase 3 code was written.** At the start of
+  this session, the user asked two clarifying questions that were
+  important enough to resolve explicitly before starting TDD, rather than
+  assuming an answer:
+  1. **"Is Phase 3 only about the preview-while-still-on-the-instrument
+     step?"** Answered by reading the actual current `cli.py`/`qc.py`
+     code (not just the plan prose): NO -- that step is `lmd-preview-qc`
+     (Section 2.9), already built in Phase 2. Phase 3 is the QC layer that
+     gates the MAIN `lmd-register` entry point (2.7) -- the run that
+     happens AFTER the sample is remounted on the LMD and fiducials are
+     freshly re-measured there. Confirmed directly from `run_registration`
+     (cli.py) that it currently has NO QC gating at all (an explicit
+     comment in the function's own docstring says so), and per Section
+     3.6's acceptance criteria, Phase 3 must make it unconditionally
+     refuse to write output on any failing check.
+  2. **"The preview happens before remounting -- doesn't it need to give
+     the user actionable output to fix problems before moving back to the
+     LMD? And is Phase 3 redundant with Phase 1, or just where Phase 1's
+     functions get used?"** Both answered by reading the actual code:
+     - `run_preview_qc` (cli.py, already built in 2.9) DOES already return
+       a human-readable report string, printed by `preview_main` -- so
+       actionable pre-remount output already exists today. BUT Section
+       2.9's own text says this report should use "the same Markdown/
+       terminal format as the main QC report (3.8)" -- which could not be
+       built during Phase 2 since `reporting.py`/`plotting.py` didn't
+       exist yet. `run_preview_qc` currently hand-assembles a plain-text
+       string instead. This is a real, previously-untracked gap -- neither
+       the Phase 3 task list (Section 4.4) nor PROGRESS.md's own "NEXT"
+       notes called out upgrading the preview report as its own step.
+       **Action taken**: added a NEW plan item, Section 4.4's **3.8.1**
+       ("Upgrade `lmd-preview-qc` to use the new Markdown/plot reporting"),
+       inserted between 3.8 and 3.9 (no renumbering of existing items) to
+       close this gap once 3.7/3.8 exist. Mirrored into this file's Phase 3
+       checklist above.
+     - Phase 3 is NOT redundant with Phase 1 -- confirmed directly by
+       reading `run_registration`'s actual call list: it calls
+       `fit_affine_transform`/`apply_transform` (Phase 1) but currently
+       NEVER calls `compute_residuals`, `leave_one_out_cv`, or anything
+       that judges `scale`/`rotation`/`shear`/bounds/collinearity against
+       a threshold. Phase 1 built the pure MATH (numbers in, numbers out,
+       no judgment); Phase 3's job is (a) wrapping each already-built
+       computation in pass/warn/fail judgment against a configurable
+       threshold (`CheckResult`), and (b) literally being the point where
+       `run_registration` gets edited to start CALLING that Phase 1 math
+       in the live CLI path for the first time -- today only the test
+       suite exercises `compute_residuals`/`leave_one_out_cv` directly;
+       the real end-to-end tool never does.
+  **No code was written in this entry** -- this is a pure planning/
+  clarification note, written BEFORE the first Phase 3 test. The plan
+  document (Section 4.4, new item 3.8.1) and this file's Phase 3 checklist
+  were both updated as part of this discussion. Full suite unchanged at
+  158/158 (no code touched).
+- **2026-10-30 (continued) -- item 3.1 (`check_residuals` + `CheckResult`)
+  implemented.** Before writing any code, a real signature conflict in
+  the plan itself was surfaced and resolved via explicit discussion
+  (prompted by the user asking for a plain-language explanation, then
+  independently suggesting comparing against how `check_loo_cv`/
+  `leave_one_out_cv` (3.2) already handles the same kind of problem --
+  which turned out to be exactly the right precedent and settled the
+  question cleanly): the plan's literal `check_residuals(per_point_residuals,
+  rms, config)` signature cannot, by itself, support the plan's own
+  instruction to "refit the transform excluding that fiducial" to find a
+  single outlier, since a bare residuals dict carries no raw point
+  coordinates to refit with. Resolved by making `check_residuals` a PURE
+  judgment function that takes an ALREADY-COMPUTED `outlier_name` (from
+  `find_residual_outlier`, already built in 2.9) as a 4th argument --
+  mirroring how `check_loo_cv` (3.2, not yet built) will take an
+  already-computed `LooCvResult` rather than calling
+  `leave_one_out_cv` itself. No raw Point lists, no refitting, inside
+  `check_residuals` itself.
+  **Implementation** (qc.py, appended after `find_residual_outlier`):
+  `CheckResult` (NamedTuple: `passed: bool`, `severity: str`,
+  `message: str`, `details: dict`) -- the shared result type EVERY Section
+  3.1-3.5 check will return. `severity` is a STATIC property of which
+  check this is (does failure here hard-block output, or just warn?), NOT
+  a restatement of the current `passed` value -- `check_residuals` always
+  reports `severity="fail"` (an excessive/localized residual is a
+  serious, blocking problem per Section 3.6), exactly mirroring how
+  3.1.1's (not yet built) zero-target check will always report
+  `severity="warn"` regardless of outcome. `check_residuals(per_point_residuals,
+  rms, config, outlier_name) -> CheckResult`: three distinct outcomes,
+  per the plan's own text distinguishing "one bad fiducial" from
+  "generally bad fit" -- (1) RMS within `config["residual_rms_threshold"]`
+  AND no outlier -> passed=True; (2) outlier_name is not None -> ALWAYS
+  passed=False and named in the message, regardless of whether the
+  overall RMS still looks acceptable (a localized bad fiducial is a real
+  problem even if it doesn't move the average much at N=5); (3) RMS
+  exceeds threshold but outlier_name is None -> passed=False with
+  "generally bad fit" wording, no fiducial blamed by name.
+  **6 new tests** in tests/test_qc.py (1 `CheckResult` field-shape test +
+  5 `check_residuals` branch tests: clean pass, outlier-named-failure,
+  outlier-fails-even-with-acceptable-RMS [proving the two gates are
+  independent], generally-bad-fit-no-outlier, and a dedicated
+  severity-is-always-"fail"-regardless-of-passed test). A detailed
+  design-note block was added to tests/test_qc.py's own module docstring
+  (not just this file) explaining the signature decision, specifically so
+  a future reader hits the reasoning immediately next to the tests
+  themselves, not only in this progress log.
+  **Full suite: 164/164 passing** (158 + 6); `black .` reformatted
+  tests/test_qc.py only (the new test block's initial formatting didn't
+  match black's style), re-verified green after formatting.
+  **NEXT: item 3.1.1** (`check_zero_targets`) -- the plan's simplest
+  remaining Phase 3 item (a single `len(targets) == 0` check, always
+  `severity="warn"`), good next TDD unit before 3.2's `check_loo_cv`.
+- **2026-10-30 (continued) -- item 3.1.1 (`check_zero_targets`)
+  implemented.** Straightforward, single-TDD-cycle item per the plan:
+  `check_zero_targets(targets: list[Point]) -> CheckResult` added to
+  qc.py, appended after `check_residuals`. ALWAYS `severity="warn"` --
+  regardless of whether `len(targets) == 0` triggers or not -- since a
+  calibration-only run (fiducials only, no targets/ROIs) is a legitimate,
+  intentional use case per the plan's own text, not an error. This is the
+  direct mirror-image of `check_residuals`' always-`severity="fail"`
+  design from the immediately preceding item: `severity` is a static
+  property of the CHECK's category (does failure here ever hard-block
+  output, or only warn?), confirmed again here for the "warn"-category
+  side of that same design principle. 3 new tests in tests/test_qc.py
+  (empty-list warns, non-empty-list passes, and a dedicated
+  severity-is-always-"warn"-regardless-of-outcome test, mirroring
+  check_residuals' equivalent always-"fail" test). Full suite: 167/167
+  passing (164 + 3); `black .` reformatted tests/test_qc.py only,
+  re-verified green.
+  **NEXT: item 3.2** (`check_loo_cv`) -- wires the already-built
+  `leave_one_out_cv` (Phase 1, item 1.8) into a `CheckResult`, comparing
+  the center-point LOO error against `tolerance_fraction * target_radius`
+  (per the operator-supplied `--target-radius`, not a fixed config
+  threshold). Per this same session's design-note precedent (see the 3.1
+  entry above), `check_loo_cv` should take an ALREADY-COMPUTED
+  `LooCvResult` as input (not raw points) -- `leave_one_out_cv` itself
+  does the heavy refitting work, exactly the precedent used to resolve
+  `check_residuals`' signature. Must also include the plan's required
+  "deliberately conservative/pessimistic estimate" caveat text in the
+  check's message (Section 3.2's own acceptance criteria explicitly test
+  for this wording being present).
