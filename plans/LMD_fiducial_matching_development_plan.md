@@ -111,6 +111,7 @@ The PALMRobo import/export format was initially mis-specified in an earlier samp
 |---|---|---|
 | `numpy` | Numerical arrays, linear algebra | |
 | `scikit-image` | `skimage.transform.estimate_transform('affine', ...)` for the affine fit | Pin an exact version; verify whether the installed version uses the older `.estimate()` method-based API or the newer `AffineTransform.from_estimate(src, dst)` classmethod API (these differ between scikit-image releases — confirm via Context7 or the installed version's docs before writing Phase 1.6, and pin accordingly in `environment.yml`). |
+| `scipy` | `scipy.spatial.ConvexHull`/`Delaunay` for the output-domain bounds check (Section 3.5) | Added during Phase 3 item 3.5 — already present transitively as a scikit-image dependency, but declared explicitly here per the project's "no undeclared dependency" convention (Section 2.2's own review discipline). |
 | `pyyaml` | Reading/writing YAML config, transform persistence, and QC threshold files | |
 | `matplotlib` | Fiducial constellation / residual plots for the QC report | |
 | `pytest` | Test runner (TDD workflow) | |

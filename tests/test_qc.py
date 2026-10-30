@@ -58,6 +58,7 @@ from lmd_fiducial_matching.core import (
 from lmd_fiducial_matching.parsers import parse_palmrobo
 from lmd_fiducial_matching.qc import (
     CheckResult,
+    check_bounds,
     check_flip_expectation,
     check_geometry_degeneracy,
     check_loo_cv,
@@ -638,3 +639,79 @@ def test_check_geometry_degeneracy_missing_any_single_fiducial_still_passes():
         reduced = _INTENDED[:i] + _INTENDED[i + 1 :]
         result = check_geometry_degeneracy(reduced, _DEGENERACY_CONFIG)
         assert result.passed is True, f"excluding index {i} unexpectedly failed"
+
+
+# ---------------------------------------------------------------------------
+# 3.5 -- check_bounds (REDESIGNED, relative to fitted fiducials -- see plan
+# Section 4.4 item 3.5 and the 2026-10-20 Notes entry in PROGRESS.md)
+# ---------------------------------------------------------------------------
+# Uses a simple, hand-computable 4-corner square constellation (NOT the real
+# m0-m4 layout) specifically so the expanded-hull boundary can be verified
+# by hand: square corners (0,0),(10,0),(10,10),(0,10), centroid (5,5).
+# expansion_factor=1.25 moves each corner from the centroid by 1.25x its
+# original offset -- e.g. corner (0,0) (offset (-5,-5) from centroid) moves
+# to (5,5) + 1.25*(-5,-5) = (-1.25,-1.25). This gives an exact, predictable
+# expanded boundary to test points just inside/outside of.
+
+_SQUARE_FIDUCIALS = [
+    Point(name="F0", x=0.0, y=0.0, is_fiducial=True),
+    Point(name="F1", x=10.0, y=0.0, is_fiducial=True),
+    Point(name="F2", x=10.0, y=10.0, is_fiducial=True),
+    Point(name="F3", x=0.0, y=10.0, is_fiducial=True),
+]
+
+
+def test_check_bounds_passes_for_targets_within_expanded_hull():
+    targets = [
+        Point(name="T0", x=5.0, y=5.0, is_fiducial=False),  # centroid
+        Point(name="T1", x=1.0, y=1.0, is_fiducial=False),  # inside original hull
+        Point(name="T2", x=-1.0, y=-1.0, is_fiducial=False),  # inside EXPANDED only
+    ]
+    result = check_bounds(targets, _SQUARE_FIDUCIALS, expansion_factor=1.25)
+    assert result.passed is True
+
+
+def test_check_bounds_fails_for_target_outside_expanded_hull_named_correctly():
+    targets = [
+        Point(name="T_good", x=5.0, y=5.0, is_fiducial=False),
+        Point(name="T_bad", x=-2.0, y=-2.0, is_fiducial=False),  # outside expanded hull
+    ]
+    result = check_bounds(targets, _SQUARE_FIDUCIALS, expansion_factor=1.25)
+    assert result.passed is False
+    assert "T_bad" in result.message
+    assert "T_good" not in result.message
+
+
+def test_check_bounds_uses_actual_fitted_fiducial_positions_not_a_fixed_box():
+    """Confirms the check is relative to the ACTUAL fitted fiducials for a
+    given run, not a fixed config box: the SAME target coordinates must
+    pass for one constellation and fail for a different (smaller) one.
+    """
+    small_fiducials = [
+        Point(name="S0", x=0.0, y=0.0, is_fiducial=True),
+        Point(name="S1", x=1.0, y=0.0, is_fiducial=True),
+        Point(name="S2", x=1.0, y=1.0, is_fiducial=True),
+        Point(name="S3", x=0.0, y=1.0, is_fiducial=True),
+    ]
+    shared_target = [Point(name="T", x=5.0, y=5.0, is_fiducial=False)]
+
+    result_large = check_bounds(shared_target, _SQUARE_FIDUCIALS, expansion_factor=1.25)
+    result_small = check_bounds(shared_target, small_fiducials, expansion_factor=1.25)
+
+    assert result_large.passed is True
+    assert result_small.passed is False
+
+
+def test_check_bounds_severity_is_always_fail_category():
+    passing = check_bounds(
+        [Point(name="T", x=5.0, y=5.0, is_fiducial=False)],
+        _SQUARE_FIDUCIALS,
+        expansion_factor=1.25,
+    )
+    failing = check_bounds(
+        [Point(name="T", x=500.0, y=500.0, is_fiducial=False)],
+        _SQUARE_FIDUCIALS,
+        expansion_factor=1.25,
+    )
+    assert passing.severity == "fail"
+    assert failing.severity == "fail"

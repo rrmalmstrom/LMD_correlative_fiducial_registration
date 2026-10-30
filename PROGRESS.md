@@ -965,7 +965,24 @@ of the above. NEXT: Phase 2, starting with item 2.1 (YAML config module))
       per-fiducial-exclusion test covering the rescue scenario). Full
       suite: 188/188 passing; `black .` reformatted test_qc.py only,
       re-verified green.
-- [ ] 3.5 Output-domain bounds check
+- [x] 3.5 Output-domain bounds check (DONE, 2026-10-30 -- see the dated
+      Notes entry below for a real, interactive conceptual discussion
+      that preceded implementation). `check_bounds(transformed_targets,
+      lmd_fiducials, expansion_factor) -> CheckResult` added to qc.py:
+      computes the convex hull of the fitted LMD fiducial positions (via
+      `scipy.spatial.ConvexHull`), expands every hull vertex outward from
+      the hull's own centroid by `expansion_factor`, and flags any
+      transformed target falling outside that expanded region via
+      `scipy.spatial.Delaunay`-based point-in-polygon testing, by name.
+      `scipy` added as an explicit, declared dependency (environment.yml,
+      plan Section 2.2) -- it was already present transitively via
+      scikit-image, but the project's convention is explicit, reviewed
+      dependencies, not implicit transitive ones. Always `severity="fail"`.
+      4 new tests in tests/test_qc.py, using a simple hand-computable
+      4-corner square constellation (not the real m0-m4 layout) so the
+      expanded boundary could be verified by exact arithmetic. Full
+      suite: 192/192 passing; `black .` reformatted qc.py only (not
+      test_qc.py this time), re-verified green.
 - [ ] 3.6 QC aggregation & enforcement
 - [ ] 3.7 Matplotlib QC plot
 - [ ] 3.8 Markdown QC report generator
@@ -2258,3 +2275,119 @@ of the above. NEXT: Phase 2, starting with item 2.1 (YAML config module))
   name. Will likely need a convex-hull utility (e.g. `scipy.spatial.ConvexHull`
   or an equivalent point-in-polygon test) -- check what's already
   available in the pinned environment before adding a new dependency.
+- **2026-10-30 (continued) -- item 3.5 (`check_bounds`) implemented, after
+  a genuinely useful CONCEPTUAL discussion (not a bug hunt this time) that
+  the user insisted on before any code was written.** Unlike 3.3/3.4
+  (which surfaced real design/implementation bugs), this discussion
+  surfaced no bug -- it was the user systematically building up a correct
+  mental model of what this check actually does and why, refusing to
+  accept hand-wavy explanations at each step, which is recorded here
+  because it's a good model for how future sessions should approach any
+  new check before implementing it.
+  **The conversation, step by step:**
+  1. Before any code, the implementer flagged a real, legitimate
+     dependency question: `scipy` (needed for convex-hull computation) is
+     already present in the pinned environment, but only TRANSITIVELY
+     (as a dependency of scikit-image) -- not explicitly declared, which
+     violates this project's own "explicit, reviewed dependencies"
+     convention (plan Section 2.2). Asked the user how to proceed rather
+     than silently either adding it or avoiding it.
+  2. The user didn't answer that question yet -- instead asked what a
+     "convex hull" even IS and why it matters for this check, in plain
+     language. The implementer explained it as a rubber-band-stretched-
+     around-the-points analogy, and explained the check's PURPOSE: after
+     fitting, does the final computed target position land somewhere
+     physically sensible near the real fiducial constellation, or
+     somewhere nonsensically far away (a final "does the end result make
+     physical sense" sanity gate, independent of whether the math
+     technically succeeded).
+  3. The user then asked a sharper, more specific follow-up: "is there no
+     way to trust the transform for points just outside the hull? What
+     about a point close to the border but just outside?" -- correctly
+     intuiting that a hard cutoff at the exact hull boundary would be an
+     odd design choice. The implementer confirmed: the fitted affine
+     transform itself doesn't become mathematically less valid the
+     instant a point crosses the hull boundary -- this check is about
+     PHYSICAL PLAUSIBILITY (is this where a real dissection target should
+     be), not mathematical validity of the transform. This is exactly WHY
+     the design already includes an expansion factor rather than using
+     the raw hull edge as a hard line.
+  4. The user asked a final, concrete clarifying question: "will this
+     test apply the buffer to the defined convex hull? What is the scale
+     of the buffer?" -- again refusing to accept the expansion factor as
+     an abstract concept without a concrete mechanism and magnitude. The
+     implementer explained the exact mechanism (push each hull vertex
+     outward from the hull's OWN centroid by the configured multiplier,
+     e.g. 1.25x its original offset -- a proportional scale-up of the
+     hull shape, not a fixed absolute margin added everywhere) and worked
+     out the real-world scale using the actual m0-m4 constellation's
+     dimensions (~8mm x 8.9mm footprint -> roughly 1-1.5mm of real margin
+     at the default 1.25x factor, varying by location since it's a
+     proportional, not uniform, expansion).
+  5. ONLY after all of this was clearly understood did the user answer
+     the original dependency question directly: use
+     `scipy.spatial.ConvexHull`, and add `scipy` explicitly to
+     `environment.yml` as a declared dependency (not left as an implicit
+     transitive one).
+  **Implementation**: `check_bounds(transformed_targets, lmd_fiducials,
+  expansion_factor) -> CheckResult` added to qc.py. **Signature design
+  note**: takes `expansion_factor` as a plain value (not a full `config`
+  dict), mirroring `check_loo_cv`'s (3.2) `target_radius`/
+  `tolerance_fraction` pattern of direct values rather than a config
+  dict -- chosen by analogy to that existing precedent, not a new
+  question requiring discussion. `_expand_hull_vertices` (private helper):
+  computes the hull's own centroid, then returns
+  `centroid + expansion_factor * (hull_points - centroid)` -- exactly the
+  mechanism explained to the user above. Uses `scipy.spatial.ConvexHull`
+  to get the real fiducial footprint's hull vertices, then
+  `scipy.spatial.Delaunay` on the EXPANDED hull vertices for the actual
+  point-in-polygon test (`find_simplex(point) >= 0` is the standard,
+  robust way to test point-inside-convex-region membership via Delaunay
+  triangulation). Always `severity="fail"`.
+  **`scipy` added as an explicit dependency**: `environment.yml` (new
+  line) and plan Section 2.2's dependency table (new row, with a note
+  explaining it was already present transitively via scikit-image but is
+  now declared explicitly per this project's own dependency-review
+  convention).
+  **4 new tests** in tests/test_qc.py, DELIBERATELY using a simple,
+  hand-computable 4-corner square constellation ((0,0),(10,0),(10,10),
+  (0,10), centroid (5,5)) rather than the real m0-m4 layout -- chosen
+  specifically so the expanded hull's exact boundary could be verified by
+  hand arithmetic (e.g. corner (0,0) at offset (-5,-5) from centroid moves
+  to (5,5) + 1.25*(-5,-5) = (-1.25,-1.25) under the default 1.25x
+  expansion), rather than relying on the real constellation's more
+  complex, less hand-verifiable irregular quadrilateral for the exact-
+  boundary tests. Tests: all-targets-within-expanded-hull-passes
+  (including a point inside the ORIGINAL hull and a point inside only the
+  EXPANDED hull, both passing); a target outside the expanded hull fails
+  and is named correctly in the message (while a passing target's name is
+  confirmed ABSENT from the failure message, proving only the actual
+  out-of-bounds point is named); a test confirming the SAME target
+  coordinates pass for a larger constellation and fail for a smaller one
+  (directly verifying the check uses the ACTUAL per-run fitted fiducial
+  positions, not a fixed box); and a severity-always-"fail" test.
+  **Full suite: 192/192 passing** (188 + 4) -- passed on the FIRST
+  implementation attempt, no bugs found this time (unlike 3.3's units
+  conversion and 3.4's centering bug) -- likely because the conceptual
+  groundwork from the user's questions above meant the implementation
+  plan was already fully correct before any code was written. `black .`
+  reformatted qc.py only this time (not test_qc.py), re-verified green.
+  **Process lesson reinforced, distinct from the 3.3/3.4 lessons**: not
+  every round of user questioning is bug-hunting -- sometimes (as here)
+  it's legitimate, valuable CONCEPT-BUILDING before implementation, and
+  the eventual question-free, first-try-green implementation is itself
+  evidence that this up-front conceptual rigor paid off, not that the
+  questioning was unnecessary.
+  **NEXT: item 3.6** (`run_qc_checks` -- QC aggregation & enforcement) --
+  per the plan, aggregates ALL checks built so far (3.1, 3.1.1, 3.2, 3.3's
+  two functions, 3.4, 3.5) plus the Phase 1 correspondence warnings and
+  the Section 2.6 measured-vs-intended result into one `QCResult`
+  (overall_passed, checks: list[CheckResult], accuracy_estimate). Any
+  severity="fail" check with passed=False must set overall_passed=False.
+  This is also where `run_registration` (cli.py) will finally be WIRED to
+  actually CALL all of these checks and the Phase 1 math they depend on
+  (compute_residuals, leave_one_out_cv, etc.) for the first time in the
+  live CLI path, and unconditionally refuse to write output when
+  overall_passed=False -- no override of any kind, consistent with this
+  project's "fail hard, fail fast" principle already established
+  throughout Phase 2.

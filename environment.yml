@@ -5,6 +5,7 @@ dependencies:
   - python>=3.10
   - numpy
   - scikit-image>=0.26
+  - scipy
   - pyyaml
   - matplotlib
   - pytest

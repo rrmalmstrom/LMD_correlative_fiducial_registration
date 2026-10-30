@@ -53,6 +53,7 @@ import math
 from typing import NamedTuple
 
 import numpy as np
+from scipy.spatial import ConvexHull, Delaunay
 
 from lmd_fiducial_matching.core import (
     LooCvResult,
@@ -593,6 +594,101 @@ def check_geometry_degeneracy(fiducials: list[Point], config: dict) -> CheckResu
             f"maximum ({max_condition_number:.4g}). This usually means "
             "the fiducials are collinear or too tightly clustered for a "
             "reliable affine fit."
+        ),
+        details=details,
+    )
+
+
+def _expand_hull_vertices(
+    hull_points: np.ndarray, expansion_factor: float
+) -> np.ndarray:
+    """Push each convex-hull vertex outward from the hull's own centroid by
+    `expansion_factor` (plan Section 3.5) -- e.g. 1.25 = each vertex moves
+    to 1.25x its original offset from the centroid, so the expanded shape
+    is a uniformly-scaled-up version of the original hull, not a fixed
+    absolute margin added everywhere.
+    """
+    centroid = hull_points.mean(axis=0)
+    return centroid + expansion_factor * (hull_points - centroid)
+
+
+def check_bounds(
+    transformed_targets: list[Point],
+    lmd_fiducials: list[Point],
+    expansion_factor: float,
+) -> CheckResult:
+    """Flag any transformed target falling outside the fitted LMD
+    fiducial positions' own convex hull, expanded by `expansion_factor`
+    (plan Section 3.5, REDESIGNED -- relative to the fitted fiducials
+    themselves, not a fixed absolute LMD-stage box; see the plan's own
+    design-correction note and the 2026-10-20 PROGRESS.md entry for the
+    full history of why).
+
+    **Design note on signature**: takes `expansion_factor` as a plain
+    value, not a full `config` dict -- this mirrors `check_loo_cv`'s
+    (3.2) `target_radius`/`tolerance_fraction` pattern (direct values,
+    not a config dict), since `expansion_factor` is the only setting this
+    check needs; the caller (e.g. the future `run_qc_checks`, 3.6) is
+    responsible for extracting it from the resolved config.
+
+    Computes the convex hull of `lmd_fiducials`' positions (the fiducials
+    do not form a perfect rectangle, so a bounding box is not assumed),
+    expands every hull vertex outward from the hull's own centroid by
+    `expansion_factor`, and flags any `transformed_targets` point falling
+    outside that expanded region, by name. This makes the check self-
+    calibrating per run/per slide (automatically scales with whatever
+    constellation size is actually in use) rather than relying on a
+    separately-maintained absolute coordinate box.
+
+    Uses `scipy.spatial.ConvexHull` to compute the hull vertices and
+    `scipy.spatial.Delaunay` to perform the point-in-polygon test against
+    the expanded hull (a standard, robust technique: a point is inside a
+    convex region iff `Delaunay(hull_points).find_simplex(point) >= 0`).
+
+    `severity` is always "fail" -- a target landing meaningfully outside
+    the expected physical footprint of the slide's fiducial constellation
+    is a serious, blocking problem (plan Section 3.6), regardless of the
+    current `passed` value.
+    """
+    fiducial_xy = np.array([[p.x, p.y] for p in lmd_fiducials], dtype=float)
+    hull = ConvexHull(fiducial_xy)
+    hull_points = fiducial_xy[hull.vertices]
+    expanded_hull_points = _expand_hull_vertices(hull_points, expansion_factor)
+    hull_test = Delaunay(expanded_hull_points)
+
+    out_of_bounds_names = []
+    for target in transformed_targets:
+        point = np.array([target.x, target.y])
+        if hull_test.find_simplex(point) < 0:
+            out_of_bounds_names.append(target.name)
+
+    details = {
+        "expansion_factor": expansion_factor,
+        "out_of_bounds_names": out_of_bounds_names,
+        "hull_vertex_count": len(hull_points),
+    }
+
+    if not out_of_bounds_names:
+        return CheckResult(
+            passed=True,
+            severity="fail",
+            message=(
+                f"All {len(transformed_targets)} target(s) fall within the "
+                f"fiducial constellation's convex hull, expanded by "
+                f"{expansion_factor:.4g}x."
+            ),
+            details=details,
+        )
+
+    return CheckResult(
+        passed=False,
+        severity="fail",
+        message=(
+            f"{len(out_of_bounds_names)} target(s) fall OUTSIDE the "
+            f"fiducial constellation's convex hull (expanded by "
+            f"{expansion_factor:.4g}x): {', '.join(out_of_bounds_names)}. "
+            "This may indicate a bad fit, a mislabeled/misplaced target, "
+            "or a correspondence problem not caught by other checks."
         ),
         details=details,
     )
