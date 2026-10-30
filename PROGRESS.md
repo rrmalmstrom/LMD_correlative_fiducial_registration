@@ -899,7 +899,26 @@ of the above. NEXT: Phase 2, starting with item 2.1 (YAML config module))
       a calibration-only run (zero targets) is a legitimate, intentional
       use case. 3 new tests in tests/test_qc.py. Full suite: 167/167
       passing; `black .` reformatted test_qc.py only, re-verified green.
-- [ ] 3.2 LOO-CV QC reporting
+- [x] 3.2 LOO-CV QC reporting (DONE, 2026-10-30 -- see the dated Notes
+      entry below). `check_loo_cv(loo_result, target_radius,
+      tolerance_fraction) -> CheckResult` added to qc.py: a PURE judgment
+      function over an already-computed `LooCvResult` (Phase 1's
+      `leave_one_out_cv`) -- it does NOT take raw Point lists and does
+      NOT call `leave_one_out_cv` itself. This is in fact the ORIGINAL
+      precedent the plan's own 3.2 text already specified; `check_residuals`
+      (3.1) was later designed BY ANALOGY to this one, not the other way
+      around. Compares `loo_result.center_point_error` against
+      `tolerance_fraction * target_radius` (operator-supplied
+      `--target-radius`, not a config value), strict `>` (exactly-at-
+      threshold passes). Always `severity="fail"`. Message ALWAYS
+      includes the plan-required "deliberately conservative/pessimistic
+      estimate" caveat (pass or fail), per Section 3.2's explicit
+      acceptance criteria. 7 new tests in tests/test_qc.py (pass/fail
+      boundary cases, exact-threshold-passes, tolerance_fraction scaling,
+      caveat-text-present in both outcomes, severity-always-"fail", and
+      an end-to-end test confirming real `leave_one_out_cv` output is
+      actually compatible with this signature). Full suite: 174/174
+      passing; `black .` reformatted test_qc.py only, re-verified green.
 - [ ] 3.3 Transform-parameter sanity checks
 - [ ] 3.4 Degeneracy/collinearity check
 - [ ] 3.5 Output-domain bounds check
@@ -1942,3 +1961,46 @@ of the above. NEXT: Phase 2, starting with item 2.1 (YAML config module))
   "deliberately conservative/pessimistic estimate" caveat text in the
   check's message (Section 3.2's own acceptance criteria explicitly test
   for this wording being present).
+- **2026-10-30 (continued) -- item 3.2 (`check_loo_cv`) implemented.**
+  Unlike 3.1's `check_residuals` (which required resolving a real
+  signature conflict first), this item had NO open design question --
+  the plan's own text for 3.2 already specifies exactly the
+  pure-judgment-function split that was later adopted BY ANALOGY for
+  `check_residuals`. `check_loo_cv(loo_result, target_radius,
+  tolerance_fraction) -> CheckResult` added to qc.py, appended after
+  `check_zero_targets`: takes an already-computed `LooCvResult` (Phase
+  1's `leave_one_out_cv`), compares `center_point_error` against
+  `tolerance_fraction * target_radius` using a STRICT `>` comparison
+  (exactly-at-threshold passes -- the plan's own wording is "exceeds").
+  Always `severity="fail"` (mirrors `check_residuals`). The message
+  ALWAYS includes the plan-required "deliberately conservative
+  (pessimistic) estimate" caveat text, in BOTH the pass and fail cases
+  (Section 3.2's acceptance criteria explicitly require this wording to
+  be present, tested directly by searching for "conservative" in the
+  message for both a passing and a failing `LooCvResult`).
+  **7 new tests** in tests/test_qc.py: basic pass/fail, an explicit
+  exactly-at-threshold-passes boundary test (confirms the strict `>`
+  decision), a `tolerance_fraction`-scaling test (confirms the threshold
+  is `tolerance_fraction * target_radius`, not `target_radius` alone),
+  the caveat-text-present test (both outcomes), a
+  severity-always-"fail" test, and -- per this session's established
+  pattern of confirming cross-function compatibility, not just each
+  function in isolation -- an end-to-end test that calls the REAL
+  `leave_one_out_cv` (not a hand-built `LooCvResult`) on the real m0-m4
+  constellation and feeds its actual output directly into
+  `check_loo_cv`, confirming the two functions' data shapes are genuinely
+  compatible right now (this specific wiring -- `leave_one_out_cv` feeding
+  `check_loo_cv` inside `run_registration` -- is still Section 3.6's job
+  to actually perform; this test only confirms the function signatures
+  themselves already line up).
+  **Full suite: 174/174 passing** (167 + 7); `black .` reformatted
+  tests/test_qc.py only, re-verified green.
+  **NEXT: item 3.3** (`check_transform_sanity`) -- judges the already-
+  fitted `TransformResult`'s `scale`/`rotation`/`shear` fields against
+  config-supplied sanity ranges, and reports `flip_detected` as
+  informational, escalating to a warning only when it disagrees with
+  `config["expected_flip"]` (Section 1.2.1/2.1). This is naturally a PURE
+  judgment function over an already-computed `TransformResult` -- no new
+  design-split question expected here, since `TransformResult` is already
+  a plain NamedTuple with the needed fields, not something requiring a
+  separate "heavy computation" step the way outlier-finding or LOO-CV do.

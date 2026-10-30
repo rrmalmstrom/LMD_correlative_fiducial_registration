@@ -48,10 +48,16 @@ from pathlib import Path
 
 import pytest
 
-from lmd_fiducial_matching.core import Point, resolve_fiducial_correspondence
+from lmd_fiducial_matching.core import (
+    LooCvResult,
+    Point,
+    leave_one_out_cv,
+    resolve_fiducial_correspondence,
+)
 from lmd_fiducial_matching.parsers import parse_palmrobo
 from lmd_fiducial_matching.qc import (
     CheckResult,
+    check_loo_cv,
     check_residuals,
     check_zero_targets,
     find_residual_outlier,
@@ -261,3 +267,128 @@ def test_check_zero_targets_severity_is_always_warn_category():
     non_triggering = check_zero_targets([_SAMPLE_TARGET, _SAMPLE_TARGET])
     assert triggering.severity == "warn"
     assert non_triggering.severity == "warn"
+
+
+# ---------------------------------------------------------------------------
+# 3.2 -- check_loo_cv
+# ---------------------------------------------------------------------------
+# Per the same design precedent established for check_residuals (3.1):
+# check_loo_cv is a PURE judgment function over an ALREADY-COMPUTED
+# LooCvResult -- it does NOT take raw Point lists and does NOT call
+# leave_one_out_cv itself (that heavy refitting work is the caller's
+# responsibility, e.g. the future run_qc_checks, item 3.6). This is in fact
+# the EXACT precedent the plan's own item 3.2 already describes ("wire
+# leave_one_out_cv results into check_loo_cv"), so there was no new design
+# question to resolve here -- check_residuals was adapted TO match this
+# existing split, not the other way around.
+#
+# Per plan Section 3.2's own acceptance criteria, the check's message must
+# explicitly include the "deliberately conservative (pessimistic) estimate"
+# caveat -- tested directly below, not just implied.
+
+
+def test_check_loo_cv_passes_when_center_error_within_tolerance():
+    loo_result = LooCvResult(
+        per_point_errors={"FID0": 1.0, "FID1": 2.0},
+        center_point_name="FID0",
+        center_point_error=1.0,
+    )
+    result = check_loo_cv(loo_result, target_radius=15, tolerance_fraction=1.0)
+    assert result.passed is True
+
+
+def test_check_loo_cv_fails_when_center_error_exceeds_tolerance():
+    loo_result = LooCvResult(
+        per_point_errors={"FID0": 20.0, "FID1": 2.0},
+        center_point_name="FID0",
+        center_point_error=20.0,
+    )
+    result = check_loo_cv(loo_result, target_radius=15, tolerance_fraction=1.0)
+    assert result.passed is False
+
+
+def test_check_loo_cv_boundary_exactly_at_threshold_passes():
+    """Exactly at the threshold (tolerance_fraction * target_radius) should
+    PASS, not fail -- the plan's own wording is 'exceeds', implying a
+    strict '>' comparison, not '>='.
+    """
+    loo_result = LooCvResult(
+        per_point_errors={"FID0": 15.0},
+        center_point_name="FID0",
+        center_point_error=15.0,
+    )
+    result = check_loo_cv(loo_result, target_radius=15, tolerance_fraction=1.0)
+    assert result.passed is True
+
+
+def test_check_loo_cv_respects_tolerance_fraction_scaling():
+    """tolerance_fraction scales the effective threshold --
+    a tolerance_fraction of 0.5 against target_radius=20 means the
+    effective threshold is 10, so an error of 12 should fail even though
+    it's well under target_radius itself.
+    """
+    loo_result = LooCvResult(
+        per_point_errors={"FID0": 12.0},
+        center_point_name="FID0",
+        center_point_error=12.0,
+    )
+    result = check_loo_cv(loo_result, target_radius=20, tolerance_fraction=0.5)
+    assert result.passed is False
+
+
+def test_check_loo_cv_message_includes_conservative_bias_caveat():
+    """Plan Section 3.2's acceptance criteria explicitly require the
+    'deliberately conservative/pessimistic estimate' caveat to be present
+    in the check's reported message, in BOTH the pass and fail cases --
+    the caveat is about the nature of the estimate itself, not about
+    whether it happened to pass this run.
+    """
+    passing = LooCvResult(
+        per_point_errors={"FID0": 1.0},
+        center_point_name="FID0",
+        center_point_error=1.0,
+    )
+    failing = LooCvResult(
+        per_point_errors={"FID0": 20.0},
+        center_point_name="FID0",
+        center_point_error=20.0,
+    )
+    for loo_result in (passing, failing):
+        result = check_loo_cv(loo_result, target_radius=15, tolerance_fraction=1.0)
+        assert "conservative" in result.message.lower()
+
+
+def test_check_loo_cv_severity_is_always_fail_category():
+    """An excessive LOO-CV accuracy estimate is a serious, blocking
+    problem (plan Section 3.6) -- severity is always 'fail', mirroring
+    check_residuals (3.1), regardless of the current passed value.
+    """
+    passing = check_loo_cv(
+        LooCvResult(
+            per_point_errors={}, center_point_name="FID0", center_point_error=1.0
+        ),
+        target_radius=15,
+        tolerance_fraction=1.0,
+    )
+    failing = check_loo_cv(
+        LooCvResult(
+            per_point_errors={}, center_point_name="FID0", center_point_error=20.0
+        ),
+        target_radius=15,
+        tolerance_fraction=1.0,
+    )
+    assert passing.severity == "fail"
+    assert failing.severity == "fail"
+
+
+def test_check_loo_cv_uses_real_leave_one_out_cv_output_end_to_end():
+    """Confirms check_loo_cv correctly consumes the REAL output of
+    leave_one_out_cv (Phase 1, 1.8) -- not just a hand-built LooCvResult --
+    using the real m0-m4 constellation fixture, exercising the full
+    intended wiring (even though this is Phase 3's job to wire into the
+    CLI later, item 3.6/run_registration -- this test confirms the two
+    functions' real data shapes are actually compatible NOW).
+    """
+    loo_result = leave_one_out_cv(_INTENDED, _INTENDED)
+    result = check_loo_cv(loo_result, target_radius=1000, tolerance_fraction=1.0)
+    assert result.passed is True  # noise-free self-comparison -> ~0 error

@@ -51,7 +51,12 @@ from __future__ import annotations
 
 from typing import NamedTuple
 
-from lmd_fiducial_matching.core import Point, compute_residuals, fit_affine_transform
+from lmd_fiducial_matching.core import (
+    LooCvResult,
+    Point,
+    compute_residuals,
+    fit_affine_transform,
+)
 
 _MIN_POINTS_FOR_OUTLIER_CHECK = 3
 _DECISIVE_RATIO = 3.0
@@ -272,4 +277,87 @@ def check_zero_targets(targets: list[Point]) -> CheckResult:
         severity="warn",
         message=f"{len(targets)} target/ROI point(s) found.",
         details={"target_count": len(targets)},
+    )
+
+
+def check_loo_cv(
+    loo_result: LooCvResult,
+    target_radius: float,
+    tolerance_fraction: float,
+) -> CheckResult:
+    """Judge the headline 'quantified accuracy estimate' from an
+    already-computed leave-one-out cross-validation result (plan Section
+    3.2).
+
+    This is a PURE judgment function: it takes an already-computed
+    `LooCvResult` (from the already-built `leave_one_out_cv`, Phase 1,
+    item 1.8) and compares its center-point error against
+    `tolerance_fraction * target_radius` -- it does NOT take raw Point
+    lists and does NOT call `leave_one_out_cv` itself (that heavy
+    refitting work is the caller's responsibility, e.g. the future
+    run_qc_checks, item 3.6). This is the exact precedent the plan's own
+    item 3.2 text already describes, and is the same split later adopted
+    for check_residuals (3.1) by analogy to this one.
+
+    `target_radius` is the operator-supplied `--target-radius` (plan
+    Section 2.7) -- the characteristic physical radius of the dissection
+    targets -- NOT a fixed config threshold. `tolerance_fraction` is a
+    small configurable multiplier (plan Section 2.1, e.g. default 1.0 =
+    "warn if estimated error exceeds the full target radius").
+
+    The comparison is strict (`>`, not `>=`) -- exactly at the threshold
+    passes.
+
+    Per plan Section 3.2: this result is a deliberately CONSERVATIVE
+    (pessimistic) estimate, not a precise prediction of real-world
+    accuracy, because each leave-one-out fit uses one fewer fiducial than
+    the production fit, which inflates the estimated error relative to
+    what the actual full-fit transform achieves in practice. This caveat
+    is always included in the message (pass or fail) -- it describes the
+    nature of the estimate, not the outcome. `severity` is always "fail"
+    -- an excessive accuracy estimate is a serious, blocking problem per
+    Section 3.6, mirroring `check_residuals` (3.1), regardless of the
+    current `passed` value.
+    """
+    threshold = tolerance_fraction * target_radius
+    center_error = loo_result.center_point_error
+    passed = center_error <= threshold
+
+    caveat = (
+        "Note: this LOO-CV estimate is a deliberately CONSERVATIVE "
+        "(pessimistic) estimate, not a precise prediction of real-world "
+        "accuracy -- each leave-one-out fit uses one fewer fiducial than "
+        "the production fit, which inflates the estimated error relative "
+        "to what the actual full-fit transform achieves in practice."
+    )
+
+    if passed:
+        message = (
+            f"LOO-CV estimated interior (center-point, "
+            f"'{loo_result.center_point_name}') error "
+            f"({center_error:.4g}) is within the tolerance threshold "
+            f"({threshold:.4g} = {tolerance_fraction:.4g} x target radius "
+            f"{target_radius:.4g}). {caveat}"
+        )
+    else:
+        message = (
+            f"LOO-CV estimated interior (center-point, "
+            f"'{loo_result.center_point_name}') error "
+            f"({center_error:.4g}) EXCEEDS the tolerance threshold "
+            f"({threshold:.4g} = {tolerance_fraction:.4g} x target radius "
+            f"{target_radius:.4g}). {caveat}"
+        )
+
+    return CheckResult(
+        passed=passed,
+        severity="fail",
+        message=message,
+        details={
+            "center_point_name": loo_result.center_point_name,
+            "center_point_error": center_error,
+            "target_radius": target_radius,
+            "tolerance_fraction": tolerance_fraction,
+            "threshold": threshold,
+            "per_point_errors": dict(loo_result.per_point_errors),
+        },
     )
