@@ -1682,3 +1682,96 @@ of the above. NEXT: Phase 2, starting with item 2.1 (YAML config module))
   plan do not require QC blocking, just a working end-to-end write. See
   plan Section 4.3 item 2.7 for the full flag list and acceptance
   criteria before starting.
+- **2026-10-30 (continued) -- AD-HOC EXPLORATORY SIMULATION: does adding
+  more fiducials (N=6 or N=7) meaningfully improve outlier detection,
+  affine-fit quality, or LOO-CV accuracy vs. the current N=5 design?**
+  This was a pure data-gathering/discussion exercise, NOT a code change
+  to the shipped tool -- no production code or tests were modified by
+  this exercise; it directly informed the discovery of the
+  `find_residual_outlier` blind spot documented in the entry above, and
+  is recorded here since it's directly relevant to future fiducial-
+  constellation design decisions (plan Section 1.1/1.2).
+
+  **Method** (final, corrected version -- two earlier flawed attempts
+  were iterated past before reaching this one; see the process note
+  below): extended the real m0-m4 constellation with 2 additional points
+  (`m5`, `m6`) placed at nudged edge-midpoints of the EXISTING 4-corner
+  footprint (nudged 3% outward from the midpoint, away from centroid, to
+  avoid exact collinearity) -- ONE concrete, plausible placement choice,
+  NOT a claim of optimal design. All N=5/6/7 comparisons use PAIRED
+  random noise draws (the same underlying random array per trial, sliced
+  to the first 5/6/7 rows) for a statistically valid head-to-head
+  comparison. The outlier-detection test uses REALISTIC background noise
+  (3 micrometers IID Gaussian on every point) PLUS one additional,
+  randomly-chosen point also receiving an extra 15-micrometer shift --
+  1000 trials per N. Correspondence resolution (`resolve_fiducial_correspondence`,
+  an O(N!) permutation search) was deliberately SKIPPED in this synthetic
+  test since points are never scrambled -- `find_residual_outlier` and
+  `leave_one_out_cv` both accept already-corresponding point lists
+  directly, making the N=7 case computationally tractable (an earlier
+  attempt that DID call `resolve_fiducial_correspondence` for N=7 took
+  so long it had to be killed -- 7! = 5040 permutations x 500 trials).
+
+  **Results:**
+  1. DOF redundancy (pure arithmetic, not simulated): N=5 has 4 redundant
+     equations beyond the 6 needed for an affine fit; N=6 has 6; N=7 has
+     8.
+  2. Design-matrix condition number (geometric stability): N=5=6,072,108;
+     N=6=6,045,992; N=7=5,957,977 -- ESSENTIALLY FLAT. Adding points
+     INSIDE the existing convex hull (edge-midpoints) does almost nothing
+     for geometric stability; conditioning is dominated by the spread of
+     the original 4 corners, not point count.
+  3. Outlier-detection success rate (the headline, most actionable
+     result): N=5 correctly identified the deliberately-shifted point in
+     14.7% of 1000 trials; N=6 in 9.3%; N=7 in only 3.9% -- **MORE
+     FIDUCIALS MADE OUTLIER DETECTION WORSE, NOT BETTER**, for this
+     specific placement and this specific detector
+     (`find_residual_outlier`'s refit-and-compare-RMS approach, item
+     2.9). Mechanism: that detector's decisiveness test compares the RMS
+     remaining after excluding each candidate point; with MORE points,
+     every exclusion (including excluding the true bad point) still
+     leaves MORE background-noisy points in the remaining set, raising
+     the noise floor each exclusion must be compared against, making it
+     harder for the true bad point's exclusion to clear the required
+     3.0x decisive-margin threshold over the runner-up.
+  4. LOO-CV center-point error and full-fit RMS under paired 3-micrometer
+     noise (1000 trials): LOO-CV improved only marginally with more
+     points (4.310 -> 4.277 -> 4.156, within ~2 SEM of each other --
+     not a clearly significant improvement) while full-fit RMS actually
+     INCREASED with more points (2.485 -> 2.852 -> 3.067) -- expected,
+     standard least-squares behavior: more independent noisy
+     measurements means the fit is held accountable to more noise
+     simultaneously and can no longer bend to absorb any single point's
+     error as freely as an under-determined fit can.
+
+  **Conclusion (specific to this exact placement + this exact detector --
+  NOT a general "more fiducials are worse" claim)**: for the SPECIFIC
+  placement strategy tested here (2 extra points at INNER edge-midpoints
+  of the existing 4-corner hull), going from N=5 to N=6 or N=7 provided
+  NO meaningful benefit and MEASURABLY WORSENED outlier-detection
+  reliability, while only marginally improving LOO-CV accuracy. This
+  result was NOT tested against a different placement strategy (e.g.
+  extra points placed further OUTSIDE the existing hull, expanding the
+  footprint rather than filling it in) -- user explicitly declined to
+  pursue that follow-up test for now; this remains an open question for
+  a future session if fiducial-count/placement redesign is revisited.
+  This finding is a genuine, specific, numerically-grounded argument
+  AGAINST a reflexive "more fiducials = more robust" assumption for
+  THIS checking methodology, though it should not be over-generalized
+  beyond the exact placement/detector combination tested.
+
+  **Process note**: two earlier simulation attempts were run and
+  DISCARDED before reaching the above because they had real statistical/
+  performance flaws -- (a) an overly coarse perturbation grid that made
+  the outlier-sensitivity test trivially pass at 0.1 micrometers for
+  every N regardless of real redundancy benefit (a degenerate test, since
+  with ZERO background noise ANY nonzero perturbation is detectable
+  regardless of N -- it wasn't actually probing what more fiducials buy
+  you); and (b) an unpaired-noise-draw design across different N values
+  (statistically invalid for head-to-head comparison) plus an
+  accidentally-included O(N!) correspondence search that made N=7
+  computationally intractable at the intended trial count. Per explicit
+  user instruction, the final summary presented here reports ONLY the
+  corrected, final methodology and results -- the flawed intermediate
+  attempts were not to be shown/relied upon as conclusions, only used
+  internally to arrive at a valid final method.
