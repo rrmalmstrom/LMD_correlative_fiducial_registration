@@ -899,6 +899,22 @@ of the above. NEXT: Phase 2, starting with item 2.1 (YAML config module))
       a calibration-only run (zero targets) is a legitimate, intentional
       use case. 3 new tests in tests/test_qc.py. Full suite: 167/167
       passing; `black .` reformatted test_qc.py only, re-verified green.
+- [x] 3.1.2 Full-fit residual-vs-target-radius check (ADDED, 2026-10-30 --
+      see the dated Notes entry below for the full discussion that
+      surfaced this gap during item 3.6's design kickoff). Raised
+      directly by the user: `check_loo_cv` (3.2) is explicitly a
+      deliberately CONSERVATIVE/pessimistic estimate (built from N-1
+      fiducials); nothing compared the more direct, realistic FULL-FIT
+      residual at the fiducials themselves against `--target-radius`.
+      `check_target_radius_fit(rms, target_radius, tolerance_fraction) ->
+      CheckResult` added to qc.py: same pure-judgment-function signature
+      style as `check_loo_cv` (strict `>`, exactly-at-threshold passes),
+      always `severity="fail"`. Verified numerically against the real
+      m0-m4 constellation that this is NOT redundant with `check_loo_cv`
+      (LOO-CV averaged ~1.7x the full-fit RMS in one illustrative noise
+      trial) -- both are kept, surfaced independently, neither replaces
+      the other. 6 new tests in tests/test_qc.py. Full suite: 198/198
+      passing; `black .` reformatted test_qc.py only, re-verified green.
 - [x] 3.2 LOO-CV QC reporting (DONE, 2026-10-30 -- see the dated Notes
       entry below). `check_loo_cv(loo_result, target_radius,
       tolerance_fraction) -> CheckResult` added to qc.py: a PURE judgment
@@ -2391,3 +2407,71 @@ of the above. NEXT: Phase 2, starting with item 2.1 (YAML config module))
   overall_passed=False -- no override of any kind, consistent with this
   project's "fail hard, fail fast" principle already established
   throughout Phase 2.
+- **2026-10-30 (continued) -- item 3.1.2 (`check_target_radius_fit`)
+  ADDED mid-session, surfacing a real, previously-unaddressed gap in the
+  plan's own design, found through direct user pushback during item 3.6's
+  design kickoff -- not a bug, but a genuine missing piece of the QC
+  design.** Full story:
+  1. While discussing `run_qc_checks`'s design, the implementer proposed
+     using `check_loo_cv`'s center-point error as the sole
+     `QCResult.accuracy_estimate` ("headline" accuracy number), since it's
+     the only number the plan explicitly calls out that way.
+  2. The user pushed back directly: "why is leave-one-out the best
+     measure of accuracy? ... the thing I really want to know is when I
+     fit these things, am I going to hit a target within the radius of
+     the target? I don't know that leave-one-out is providing the best
+     estimate of that." This correctly identified that LOO-CV answers a
+     DIFFERENT, more conservative/theoretical question (how well does a
+     4-point fit predict a held-out 5th point) than the one the user
+     actually cares about operationally (how well does the REAL,
+     production 5-point fit land on real targets).
+  3. Rather than asserting an answer, the implementer verified this
+     numerically on the real m0-m4 constellation (synthetic illustrative
+     noise, 2000 trials): full-fit RMS at the fiducials averaged ~2.53
+     units; LOO-CV center-point error averaged ~4.41 units -- a ~1.7x
+     gap, confirming these are genuinely DIFFERENT quantities, not
+     redundant restatements of the same thing. This also surfaced a real
+     design gap: the plan NEVER compared the full-fit RMS against
+     `--target-radius` anywhere -- only LOO-CV was ever compared to it,
+     even though the full-fit RMS is the more direct, realistic answer to
+     "how well will the production fit actually do."
+  4. Asked how to resolve this, the user's direction was explicit and
+     important: ADD a new check comparing full-fit RMS to target radius,
+     do NOT replace LOO-CV with it or pick one over the other -- "both of
+     these numbers are important for understanding accuracy, we should
+     not select just one." This reframes `QCResult.accuracy_estimate`
+     (still to be finalized when 3.6 itself is implemented) as needing to
+     report BOTH numbers, not a single collapsed value.
+  **Action taken**: added NEW plan item **3.1.2**
+  (`check_target_radius_fit`), inserted between 3.1.1 and 3.2 (no
+  renumbering of existing items). Implemented
+  `check_target_radius_fit(rms, target_radius, tolerance_fraction) ->
+  CheckResult` in qc.py -- deliberately mirrors `check_loo_cv`'s exact
+  signature style (pure judgment function, strict `>` comparison,
+  `tolerance_fraction * target_radius` threshold, always
+  `severity="fail"`) rather than inventing a new pattern. A dedicated
+  test (`test_check_target_radius_fit_is_a_separate_gate_from_check_residuals`)
+  confirms this check and `check_residuals` (3.1) can reach OPPOSITE
+  verdicts on the SAME `rms` value, proving they are genuinely
+  independent gates comparing against different thresholds (a fixed
+  config value vs. the operator-supplied target radius), not duplicates.
+  **6 new tests**, full suite: 198/198 passing (192 + 6); `black .`
+  reformatted test_qc.py only, re-verified green.
+  **Process lesson, distinct from the 3.3/3.4 bug-hunting lessons and the
+  3.5 concept-building lesson**: this is a THIRD distinct kind of value
+  user questioning provided in this session -- not finding an
+  implementation bug, not building shared understanding of an already-
+  planned check, but identifying a genuine GAP in what the plan asked for
+  in the first place, by questioning whether the existing design choice
+  (LOO-CV as sole accuracy headline) actually answered the real
+  operational question an operator would ask. This came from the user
+  applying hands-on domain reasoning ("what do I actually want to know
+  when I go to cut this slide") rather than just reviewing the plan's own
+  stated acceptance criteria, which never flagged this gap on their own.
+  **NEXT: item 3.6 proper** (`run_qc_checks` aggregation + wiring into
+  `run_registration`) -- now informed by this addition: `QCResult`'s
+  `accuracy_estimate` field design (finalize exact shape test-first, but
+  expected to carry BOTH the full-fit RMS and the LOO-CV center-point
+  error, not a single collapsed number) and `run_qc_checks` must call
+  BOTH `check_target_radius_fit` and `check_loo_cv`, surfacing both
+  results independently in the aggregated `checks` list.

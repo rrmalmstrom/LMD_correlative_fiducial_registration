@@ -63,6 +63,7 @@ from lmd_fiducial_matching.qc import (
     check_geometry_degeneracy,
     check_loo_cv,
     check_residuals,
+    check_target_radius_fit,
     check_transform_sanity,
     check_zero_targets,
     find_residual_outlier,
@@ -715,3 +716,67 @@ def test_check_bounds_severity_is_always_fail_category():
     )
     assert passing.severity == "fail"
     assert failing.severity == "fail"
+
+
+# ---------------------------------------------------------------------------
+# 3.1.2 -- check_target_radius_fit (ADDED -- see plan Section 4.4 item
+# 3.1.2 and PROGRESS.md for the full discussion that surfaced this gap)
+# ---------------------------------------------------------------------------
+# Raised directly by the user during item 3.6's design discussion:
+# check_loo_cv (3.2) is explicitly a deliberately CONSERVATIVE/pessimistic
+# estimate (built from N-1 fiducials); nothing compared the more direct,
+# realistic FULL-FIT residual at the fiducials themselves (already computed
+# by compute_residuals/check_residuals, 3.1) against --target-radius.
+# Verified numerically against the real m0-m4 constellation that these are
+# genuinely different quantities (LOO-CV ~1.7x the full-fit RMS in one
+# illustrative noise trial) -- both are kept, neither replaces the other.
+# Mirrors check_loo_cv's own pure-judgment-function signature exactly (same
+# strict '>' comparison, same tolerance_fraction*target_radius threshold).
+
+
+def test_check_target_radius_fit_passes_when_rms_within_tolerance():
+    result = check_target_radius_fit(rms=10.0, target_radius=15, tolerance_fraction=1.0)
+    assert result.passed is True
+
+
+def test_check_target_radius_fit_fails_when_rms_exceeds_tolerance():
+    result = check_target_radius_fit(rms=20.0, target_radius=15, tolerance_fraction=1.0)
+    assert result.passed is False
+
+
+def test_check_target_radius_fit_boundary_exactly_at_threshold_passes():
+    result = check_target_radius_fit(rms=15.0, target_radius=15, tolerance_fraction=1.0)
+    assert result.passed is True
+
+
+def test_check_target_radius_fit_respects_tolerance_fraction_scaling():
+    result = check_target_radius_fit(rms=12.0, target_radius=20, tolerance_fraction=0.5)
+    assert result.passed is False  # effective threshold = 10, rms=12 exceeds it
+
+
+def test_check_target_radius_fit_severity_is_always_fail_category():
+    passing = check_target_radius_fit(rms=1.0, target_radius=15, tolerance_fraction=1.0)
+    failing = check_target_radius_fit(
+        rms=50.0, target_radius=15, tolerance_fraction=1.0
+    )
+    assert passing.severity == "fail"
+    assert failing.severity == "fail"
+
+
+def test_check_target_radius_fit_is_a_separate_gate_from_check_residuals():
+    """This check compares the full-fit RMS against the OPERATOR-SUPPLIED
+    target radius; check_residuals (3.1) compares the SAME rms number
+    against a completely different, fixed config threshold
+    (residual_rms_threshold). The two checks can disagree (one passes,
+    the other fails) for the same rms value -- proving they are genuinely
+    independent gates, not duplicates of each other.
+    """
+    rms = 5.0
+    residuals_result = check_residuals(
+        {"A": rms}, rms, {"residual_rms_threshold": 1.0}, outlier_name=None
+    )
+    target_radius_result = check_target_radius_fit(
+        rms=rms, target_radius=15, tolerance_fraction=1.0
+    )
+    assert residuals_result.passed is False  # 5.0 > residual_rms_threshold=1.0
+    assert target_radius_result.passed is True  # 5.0 <= target_radius=15

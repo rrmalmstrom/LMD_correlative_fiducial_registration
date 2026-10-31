@@ -252,6 +252,77 @@ def check_residuals(
     )
 
 
+def check_target_radius_fit(
+    rms: float,
+    target_radius: float,
+    tolerance_fraction: float,
+) -> CheckResult:
+    """Judge the FULL-FIT residual at the fiducials themselves against the
+    operator-supplied target radius (plan Section 3.1.2 -- ADDED after
+    explicit user discussion, see PROGRESS.md for the full story).
+
+    **Why this check exists alongside `check_loo_cv` (3.2), not instead of
+    it**: `check_loo_cv` is explicitly a deliberately CONSERVATIVE
+    (pessimistic) estimate -- each leave-one-out fit uses only N-1
+    fiducials, which inflates its estimated error relative to what the
+    real, full N-fiducial fit actually achieves. The user directly asked
+    "when I fit all 5 fiducials and go to hit a REAL target, how close am
+    I actually going to land?" -- a genuinely different, more direct
+    question than what LOO-CV answers. Verified numerically against the
+    real m0-m4 constellation (illustrative synthetic noise) that these are
+    NOT redundant: LOO-CV's center-point error averaged ~1.7x the full-fit
+    RMS in one trial. BOTH numbers are kept and surfaced independently --
+    neither replaces the other.
+
+    This is a PURE judgment function, mirroring `check_loo_cv`'s exact
+    signature style: takes the already-computed full-fit `rms` (from
+    `compute_residuals`, already used by `check_residuals`, 3.1) rather
+    than raw points -- no new fitting/matching logic here. Compares `rms`
+    against `tolerance_fraction * target_radius` with a STRICT `>`
+    comparison (exactly-at-threshold passes), identical in structure to
+    `check_loo_cv`.
+
+    This is a genuinely SEPARATE gate from `check_residuals` (3.1), even
+    though both inspect the same `rms` value: `check_residuals` compares
+    `rms` against a fixed `config["residual_rms_threshold"]`;
+    `check_target_radius_fit` compares the SAME `rms` against the
+    operator-supplied `target_radius` -- a completely different
+    comparison basis that can disagree with `check_residuals`' verdict
+    for the same input.
+
+    `severity` is always "fail" -- an excessive full-fit residual
+    relative to the target radius is a serious, blocking accuracy problem
+    (plan Section 3.6), regardless of the current `passed` value.
+    """
+    threshold = tolerance_fraction * target_radius
+    passed = rms <= threshold
+
+    if passed:
+        message = (
+            f"Full-fit residual RMS at the fiducials ({rms:.4g}) is within "
+            f"the tolerance threshold ({threshold:.4g} = "
+            f"{tolerance_fraction:.4g} x target radius {target_radius:.4g})."
+        )
+    else:
+        message = (
+            f"Full-fit residual RMS at the fiducials ({rms:.4g}) EXCEEDS "
+            f"the tolerance threshold ({threshold:.4g} = "
+            f"{tolerance_fraction:.4g} x target radius {target_radius:.4g})."
+        )
+
+    return CheckResult(
+        passed=passed,
+        severity="fail",
+        message=message,
+        details={
+            "rms": rms,
+            "target_radius": target_radius,
+            "tolerance_fraction": tolerance_fraction,
+            "threshold": threshold,
+        },
+    )
+
+
 def check_zero_targets(targets: list[Point]) -> CheckResult:
     """Warn (never hard-fail) if the instrument file contained zero
     target/ROI rows (plan Section 3.1.1).
