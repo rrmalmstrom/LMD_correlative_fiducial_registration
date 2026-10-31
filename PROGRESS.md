@@ -999,7 +999,45 @@ of the above. NEXT: Phase 2, starting with item 2.1 (YAML config module))
       expanded boundary could be verified by exact arithmetic. Full
       suite: 192/192 passing; `black .` reformatted qc.py only (not
       test_qc.py this time), re-verified green.
-- [ ] 3.6 QC aggregation & enforcement
+- [x] 3.6 QC aggregation & enforcement (DONE, 2026-10-30 -- see the dated
+      Notes entry below for the full design discussion, including two
+      real clarifications resolved via explicit user pushback before
+      implementation). `QCResult` (NamedTuple: `overall_passed: bool`,
+      `checks: list[CheckResult]`, `accuracy_estimate: dict`) and
+      `run_qc_checks(resolved_candidates, lmd_fiducials, transform,
+      transformed_targets, target_radius, resolved_config,
+      correspondence_warnings, measured_vs_intended_result) -> QCResult`
+      added to qc.py -- a PURE WIRING function introducing no new
+      matching/fitting logic, calling `compute_residuals`/
+      `leave_one_out_cv`/`find_residual_outlier` and feeding their
+      outputs into all 7 already-built check functions (3.1, 3.1.1,
+      3.1.2, 3.2, 3.3's two functions, 3.4, 3.5), plus wrapping
+      `correspondence_warnings`/`measured_vs_intended_result` into their
+      own transparency `CheckResult`s. `accuracy_estimate` is the labeled
+      `{"full_fit_rms": ..., "loo_cv_center_error": ...}` dict (per item
+      3.1.2's discussion -- both numbers, never collapsed to one).
+      `overall_passed=False` iff any `severity="fail"` check has
+      `passed=False`.
+      **`run_registration` (cli.py) WIRED to actually call `run_qc_checks`
+      for the first time** -- this is the literal point where the live
+      CLI path starts consuming `compute_residuals`/`leave_one_out_cv`/
+      etc., which previously only the test suite exercised directly. On
+      `overall_passed=False`, raises `RuntimeError` naming the specific
+      failing check message(s); the output file is NEVER written in that
+      case -- no `--force`-equivalent exists anywhere, consistent with
+      this project's established "fail hard, fail fast" principle.
+      `tests/test_cli.py`'s `_write_config` helper updated to include
+      every QC threshold key now actually needed (previously only had
+      `margin_fraction`/`rigid_residual_threshold`, since QC didn't exist
+      yet). 5 new tests in tests/test_qc.py (all-pass scenario,
+      accuracy_estimate has both keys, blocks on any failing check,
+      includes all expected check categories, surfaces correspondence
+      warnings) + 2 new tests in tests/test_cli.py (blocks output when QC
+      fails via an impossible `residual_rms_threshold=0.0`, writes output
+      normally when QC passes -- a regression guard confirming the 2.8
+      integration scenario still works now that QC actually runs). Full
+      suite: 205/205 passing; `black .` reported no changes needed on the
+      final pass.
 - [ ] 3.7 Matplotlib QC plot
 - [ ] 3.8 Markdown QC report generator
 - [ ] 3.8.1 Upgrade `lmd-preview-qc` to use the new Markdown/plot reporting
@@ -2475,3 +2513,142 @@ of the above. NEXT: Phase 2, starting with item 2.1 (YAML config module))
   error, not a single collapsed number) and `run_qc_checks` must call
   BOTH `check_target_radius_fit` and `check_loo_cv`, surfacing both
   results independently in the aggregated `checks` list.
+- **2026-10-30 (continued) -- item 3.6 proper (`QCResult` + `run_qc_checks`
+  + wiring into `run_registration`) implemented, after TWO rounds of
+  design clarification the user insisted on before accepting a plan --
+  neither surfaced a code bug, but both materially shaped the final
+  design.** Full story:
+
+  **Round 1 -- `accuracy_estimate` shape.** Proposed using `check_loo_cv`'s
+  center-point error alone as `QCResult.accuracy_estimate` (the only
+  number the plan's original prose called "headline"). Immediately
+  corrected against item 3.1.2's just-finished decision: it must be a
+  labeled dict carrying BOTH `full_fit_rms` and `loo_cv_center_error`,
+  never a single collapsed value -- this was already settled in 3.1.2,
+  not a new discussion, just a reminder to actually apply it here.
+
+  **Round 2 -- correspondence_warnings/measured_vs_intended_result
+  "pass-through" design, the more substantive discussion.** Explained
+  (ini­tially too tersely) that these two items would be surfaced in
+  `run_qc_checks`'s report "as always passing, since their producing
+  functions already raise on real failure." The user pushed back hard
+  and correctly: "that seems like it's going against the fail-hard-
+  fail-fast motto... no silent failures." This was the right instinct to
+  push on, and required a full, concrete walkthrough (not just a
+  restatement) to resolve: the implementer traced the ACTUAL call
+  sequence step-by-step (parse -> resolve_fiducial_correspondence
+  [raises immediately on real failure] -> compare_measured_vs_intended
+  [raises immediately on real failure] -> fit -> run_qc_checks) to show
+  that by construction, a real failure in either of those two steps
+  ALREADY halts the program loudly, long before `run_qc_checks` is ever
+  reached -- so there is no new silent-failure path being introduced;
+  the only live question was whether to additionally echo their
+  (necessarily successful) outcome into the final report for
+  transparency. User explicitly confirmed this resolved the concern and
+  approved: "yes that's clear now -- still show them in the report for
+  transparency."
+
+  **Implementation** (qc.py, appended after `check_bounds`): `QCResult`
+  (NamedTuple: `overall_passed: bool`, `checks: list[CheckResult]`,
+  `accuracy_estimate: dict`). `run_qc_checks(resolved_candidates,
+  lmd_fiducials, transform, transformed_targets, target_radius,
+  resolved_config, correspondence_warnings, measured_vs_intended_result)
+  -> QCResult` -- a PURE WIRING function: calls `compute_residuals` +
+  `find_residual_outlier` + `leave_one_out_cv` (all already-built) to
+  produce the raw numbers, then calls all 7 already-built check functions
+  with those numbers, exactly as each is already built and tested. No new
+  matching/fitting logic introduced anywhere in this function.
+  **A real bug WAS found here, caught by running the tests rather than
+  by discussion**: `compute_residuals` returns `per_point_residuals` as a
+  plain `list[float]` (positional, matching `lmd_fiducials` order), but
+  `check_residuals` expects a `dict[name, float]` -- the first test run
+  crashed with `TypeError: object is not iterable` inside
+  `dict(per_point_residuals)`. Fixed by building
+  `{lmd_fiducials[i].name: per_point_residuals_list[i] for i in
+  range(len(lmd_fiducials))}` before calling `check_residuals` --
+  confirmed this is a genuine data-shape mismatch between two already-
+  independently-tested functions, not a new design question, so resolved
+  directly without further discussion.
+  `overall_passed = all(not (c.severity == "fail" and not c.passed) for c
+  in checks)`.
+
+  **CLI wiring** (cli.py's `run_registration`): captured
+  `compare_measured_vs_intended`'s previously-discarded return value as
+  `comparison_result` (it was being called for its side-effect/raise
+  behavior only before; now its `ComparisonResult` is actually needed by
+  `run_qc_checks`). Inserted the `run_qc_checks(...)` call immediately
+  after `apply_transform` (targets), BEFORE any of the writer-metadata/
+  `write_palmrobo` steps. On `overall_passed=False`, raises `RuntimeError`
+  listing every failing check's message, joined; the function returns
+  (and therefore writes nothing) before reaching `write_palmrobo` in that
+  case. Docstring renumbered (steps 11-13) to describe the new QC gate
+  explicitly.
+
+  **Test updates**: `tests/test_cli.py`'s `_write_config` helper (used by
+  nearly every existing CLI test) expanded to include every QC threshold
+  key `run_qc_checks` now actually needs (`residual_rms_threshold`,
+  `tolerance_fraction`, `scale_range`, `rotation_range`, `shear_range`,
+  `expected_flip`, `max_condition_number`, `bounds_expansion_factor`) --
+  all deliberately lenient/permissive values, since this helper is shared
+  by many already-passing scenarios that should remain passing now that
+  QC actually runs. Verified NUMERICALLY (not assumed) before writing
+  any new test that the existing synthetic `generic_instrument.csv`
+  fixture's small coordinate values (range ~8-30) produce a perfectly
+  healthy condition number (~3.65) once centered -- confirming
+  `check_geometry_degeneracy`'s 3.4 centering fix also correctly handles
+  small synthetic test coordinates, not just large real LMD stage
+  coordinates.
+
+  **2 new tests** in tests/test_cli.py:
+  `test_run_registration_blocks_output_when_qc_fails` (reuses the clean,
+  already-passing 2.8 integration fixture pair, but overrides
+  `residual_rms_threshold` to an impossible `0.0` -- guaranteed to fail
+  `check_residuals` regardless of the otherwise-clean geometry -- confirms
+  `RuntimeError` is raised and NO output file is written) and
+  `test_run_registration_writes_output_when_qc_passes` (same scenario,
+  lenient config -- a regression guard confirming wiring in QC didn't
+  break the already-working integration path).
+  **5 new tests** in tests/test_qc.py for `run_qc_checks` itself: an
+  all-pass scenario (real `fit_affine_transform(_INTENDED, _INTENDED)` --
+  trivially a perfect identity fit -- plus a clean hand-built
+  `ComparisonResult`), `accuracy_estimate` contains both expected keys
+  with `float` values, a deliberately-strict config blocks
+  `overall_passed`, a check that distinguishing vocabulary from every
+  check category actually appears in the aggregated messages (confirming
+  all 7+ checks genuinely ran, not just some), and a test confirming
+  `correspondence_warnings` text is actually surfaced in the report.
+
+  **Full suite: 205/205 passing** (198 + 5 qc.py + 2 cli.py); `black .`
+  reported no changes needed on the final pass (one intermediate
+  reformat of qc.py during the TDD cycle, re-verified green after).
+
+  **THIS COMPLETES ITEM 3.6 IN FULL** -- `run_registration` now actually
+  calls ALL of Phase 1's residual/LOO-CV math and ALL of Phase 3's
+  checks in the live CLI path for the first time (previously only the
+  test suite exercised these functions directly), and unconditionally
+  refuses to write output on any QC failure, with no override of any
+  kind anywhere in the tool.
+
+  **Process lesson, distinct from every other lesson logged this
+  session**: Round 2 above is a case where the user's FIRST instinct
+  ("this sounds like it violates our own stated principle") was
+  reasonable to raise and worth taking seriously, but turned out, on
+  careful tracing of the actual existing call sequence, to NOT indicate
+  a real problem -- the existing code's control flow already fully
+  satisfied the principle being invoked. The value of the exchange was
+  not in finding a flaw, but in forcing a concrete, step-by-step
+  justification ("here is EXACTLY why this is safe") rather than
+  allowing an assertion ("trust me, this is fine") to stand unexamined.
+  This is a useful complement to the 3.3/3.4 entries (where user
+  pushback DID find real bugs) and the 3.5 entry (pure concept-building)
+  -- sometimes the right outcome of pushback is a well-justified
+  "no change needed," and that is a legitimate, valuable result of the
+  process, not a wasted round of discussion.
+
+  **NEXT: item 3.7** (`plot_fiducial_constellation`, plotting.py) --
+  scatter-plot the LMD-frame expected fiducial positions and the
+  instrument-frame fiducials after applying the fitted transform, draw
+  labeled residual vectors (arrows) connecting expected->predicted for
+  each fiducial, label each point by name, save as PNG. Always generated
+  for every run (not only on failure). `matplotlib` is already a pinned
+  dependency (environment.yml, Phase 0) -- no new dependency expected.

@@ -56,11 +56,13 @@ import numpy as np
 from scipy.spatial import ConvexHull, Delaunay
 
 from lmd_fiducial_matching.core import (
+    ComparisonResult,
     LooCvResult,
     Point,
     TransformResult,
     compute_residuals,
     fit_affine_transform,
+    leave_one_out_cv,
 )
 
 _MIN_POINTS_FOR_OUTLIER_CHECK = 3
@@ -762,4 +764,178 @@ def check_bounds(
             "or a correspondence problem not caught by other checks."
         ),
         details=details,
+    )
+
+
+class QCResult(NamedTuple):
+    """Aggregated result of run_qc_checks (plan Section 3.6).
+
+    `overall_passed` is False iff ANY check in `checks` has
+    `severity == "fail"` AND `passed == False`. A failing `severity="warn"`
+    check (e.g. check_zero_targets, check_flip_expectation) never blocks
+    output on its own.
+
+    `accuracy_estimate` is a labeled dict with BOTH
+    `{"full_fit_rms": float, "loo_cv_center_error": float}` -- NOT a
+    single collapsed number. Per explicit user direction (plan Section
+    3.1.2's design discussion): the full-fit RMS answers "how well does
+    the REAL, production fit land on the fiducials themselves" (the more
+    direct, realistic accuracy question an operator actually cares
+    about), while the LOO-CV center-point error is a deliberately
+    CONSERVATIVE/pessimistic estimate (built from one fewer fiducial).
+    These are genuinely different quantities (verified numerically to
+    differ by ~1.7x on the real m0-m4 constellation under one illustrative
+    noise trial) -- neither replaces the other, so both are always
+    reported.
+    """
+
+    overall_passed: bool
+    checks: list[CheckResult]
+    accuracy_estimate: dict
+
+
+def run_qc_checks(
+    resolved_candidates: list[Point],
+    lmd_fiducials: list[Point],
+    transform: TransformResult,
+    transformed_targets: list[Point],
+    target_radius: float,
+    resolved_config: dict,
+    correspondence_warnings: list[str],
+    measured_vs_intended_result: ComparisonResult,
+) -> QCResult:
+    """Aggregate all Section 3.1-3.5 checks into one QCResult (plan
+    Section 3.6).
+
+    This is a PURE WIRING function -- it introduces NO new matching/
+    fitting logic. It calls already-built Phase 1 functions
+    (`compute_residuals`, `leave_one_out_cv`) and the already-built
+    `find_residual_outlier` (2.9) to produce the raw numbers each of the
+    7 already-built check functions needs, then calls each of those check
+    functions exactly as they are already built and tested:
+      - `check_residuals` (3.1) + `check_target_radius_fit` (3.1.2) from
+        `compute_residuals`'s output and `find_residual_outlier`'s
+        outlier name.
+      - `check_zero_targets` (3.1.1) from `transformed_targets`.
+      - `check_loo_cv` (3.2) from `leave_one_out_cv`'s output.
+      - `check_transform_sanity` + `check_flip_expectation` (3.3) from
+        `transform` + `resolved_config`.
+      - `check_geometry_degeneracy` (3.4) from `lmd_fiducials` +
+        `resolved_config`.
+      - `check_bounds` (3.5) from `transformed_targets` + `lmd_fiducials`
+        + `resolved_config`.
+
+    `correspondence_warnings` (Phase 1, 1.5) and `measured_vs_intended_result`
+    (Section 2.6) are each wrapped into their own `CheckResult` for
+    transparency in the final report. **Important caveat, resolved via
+    explicit discussion (see PROGRESS.md)**: as currently wired, BOTH of
+    their producing functions (`resolve_fiducial_correspondence`,
+    `compare_measured_vs_intended`) already `raise` immediately on any
+    real failure -- execution never reaches this function after a real
+    failure in either step. So these two report entries will always
+    appear as passing today; this is NOT a new silent-failure path, it is
+    a transparency/FYI entry for an outcome already guaranteed by the
+    time this function runs.
+
+    `resolved_config` must contain every key the 3.1-3.5 checks need:
+    `residual_rms_threshold`, `tolerance_fraction`, `scale_range`,
+    `rotation_range`, `shear_range`, `expected_flip`,
+    `max_condition_number`, `bounds_expansion_factor` (plan Section 2.1).
+
+    `overall_passed` is False iff any `severity="fail"` check has
+    `passed=False` -- the CLI orchestration (2.7) must unconditionally
+    refuse to write output when this is False, with no override of any
+    kind (plan Section 3.6, the project's "fail hard, fail fast"
+    principle).
+    """
+    per_point_residuals_list, rms = compute_residuals(
+        transform, resolved_candidates, lmd_fiducials
+    )
+    per_point_residuals = {
+        lmd_fiducials[i].name: per_point_residuals_list[i]
+        for i in range(len(lmd_fiducials))
+    }
+    outlier_name = find_residual_outlier(resolved_candidates, lmd_fiducials)
+    loo_result = leave_one_out_cv(resolved_candidates, lmd_fiducials)
+
+    checks = [
+        check_residuals(
+            per_point_residuals, rms, resolved_config, outlier_name=outlier_name
+        ),
+        check_target_radius_fit(
+            rms,
+            target_radius,
+            resolved_config["tolerance_fraction"],
+        ),
+        check_zero_targets(transformed_targets),
+        check_loo_cv(loo_result, target_radius, resolved_config["tolerance_fraction"]),
+        check_transform_sanity(transform, resolved_config),
+        check_flip_expectation(transform, resolved_config),
+        check_geometry_degeneracy(lmd_fiducials, resolved_config),
+        check_bounds(
+            transformed_targets,
+            lmd_fiducials,
+            resolved_config["bounds_expansion_factor"],
+        ),
+    ]
+
+    # Pass-through transparency entries (see docstring caveat above: these
+    # always appear as passing today, since a real failure in either
+    # producing function already raises before this function is reached).
+    if correspondence_warnings:
+        checks.append(
+            CheckResult(
+                passed=True,
+                severity="warn",
+                message=(
+                    "Fiducial correspondence required interactive "
+                    "confirmation (non-positional-order match): "
+                    + "; ".join(correspondence_warnings)
+                ),
+                details={"correspondence_warnings": list(correspondence_warnings)},
+            )
+        )
+    else:
+        checks.append(
+            CheckResult(
+                passed=True,
+                severity="warn",
+                message="Fiducial correspondence matched naive positional order (no warnings).",
+                details={"correspondence_warnings": []},
+            )
+        )
+
+    checks.append(
+        CheckResult(
+            passed=True,
+            severity="fail",
+            message=(
+                "Measured-vs-intended fiducial check passed (residual "
+                f"{measured_vs_intended_result.residual:.4g})."
+                + (
+                    f" Missing fiducial index "
+                    f"{measured_vs_intended_result.missing_fiducial_excluded} "
+                    "was excluded via the rescue flow and operator-confirmed."
+                    if measured_vs_intended_result.missing_fiducial_excluded is not None
+                    else ""
+                )
+            ),
+            details={
+                "residual": measured_vs_intended_result.residual,
+                "missing_fiducial_excluded": (
+                    measured_vs_intended_result.missing_fiducial_excluded
+                ),
+            },
+        )
+    )
+
+    overall_passed = all(not (c.severity == "fail" and not c.passed) for c in checks)
+
+    return QCResult(
+        overall_passed=overall_passed,
+        checks=checks,
+        accuracy_estimate={
+            "full_fit_rms": rms,
+            "loo_cv_center_error": loo_result.center_point_error,
+        },
     )

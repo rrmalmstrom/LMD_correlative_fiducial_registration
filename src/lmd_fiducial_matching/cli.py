@@ -45,7 +45,7 @@ from lmd_fiducial_matching.parsers import (
     parse_palmrobo,
     select_parser,
 )
-from lmd_fiducial_matching.qc import find_residual_outlier
+from lmd_fiducial_matching.qc import find_residual_outlier, run_qc_checks
 from lmd_fiducial_matching.writer import write_palmrobo
 
 
@@ -200,15 +200,19 @@ def run_registration(
          actual instrument-to-LMD registration transform.
       10. apply_transform(transform, targets) -- transformed target
           coordinates in the LMD frame.
-      11. extract_row_metadata(lmd_fiducials_path) +
+      11. run_qc_checks(...) (plan Section 3.6) -- runs ALL Phase 3
+          checks (3.1-3.5) and surfaces the Phase 1 correspondence
+          warnings + Section 2.6 measured-vs-intended result. If
+          `overall_passed` is False, this function raises RuntimeError
+          IMMEDIATELY -- the output file is NEVER written in that case.
+          There is no override of any kind (no `--force`-equivalent
+          flag exists anywhere in this tool), consistent with the
+          project's "fail hard, fail fast" design principle.
+      12. extract_row_metadata(lmd_fiducials_path) +
           build_target_metadata_rows(...) -- real per-row metadata for
           the writer (Section 2.5).
-      12. write_palmrobo(...) -- the final LMD-importable output file.
-
-    No QC gating here (Phase 3's qc.py is not yet built) -- this
-    function's job, per Section 2.7's acceptance criteria, is a working
-    end-to-end pipeline; QC blocking will be layered on top of this same
-    orchestration once Phase 3 exists (Section 3.6).
+      13. write_palmrobo(...) -- the final LMD-importable output file.
+          Only ever reached if step 11's QC gate passed.
     """
     config = load_config(config_path)
     resolved_config = resolve_instrument_config(config, instrument_type)
@@ -231,7 +235,7 @@ def run_registration(
     )
 
     intended_fiducials = parse_palmrobo(intended_fiducials_path)
-    compare_measured_vs_intended(
+    comparison_result = compare_measured_vs_intended(
         lmd_fiducials,
         intended_fiducials,
         margin_fraction=margin_fraction,
@@ -241,6 +245,26 @@ def run_registration(
 
     transform = fit_affine_transform(resolved.resolved_candidates, lmd_fiducials)
     transformed_targets = apply_transform(transform, targets)
+
+    qc_result = run_qc_checks(
+        resolved_candidates=resolved.resolved_candidates,
+        lmd_fiducials=lmd_fiducials,
+        transform=transform,
+        transformed_targets=transformed_targets,
+        target_radius=target_radius,
+        resolved_config=resolved_config,
+        correspondence_warnings=resolved.warnings,
+        measured_vs_intended_result=comparison_result,
+    )
+    if not qc_result.overall_passed:
+        failing_messages = [
+            c.message for c in qc_result.checks if c.severity == "fail" and not c.passed
+        ]
+        raise RuntimeError(
+            "QC checks failed -- refusing to write output (no override "
+            "exists for this tool, per its 'fail hard, fail fast' design "
+            "principle). Failing check(s): " + " | ".join(failing_messages)
+        )
 
     fiducial_metadata = extract_row_metadata(lmd_fiducials_path)
     z_values = [m.z for m in fiducial_metadata]

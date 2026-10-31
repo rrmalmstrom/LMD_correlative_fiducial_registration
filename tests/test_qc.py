@@ -49,15 +49,19 @@ from pathlib import Path
 import pytest
 
 from lmd_fiducial_matching.core import (
+    ComparisonResult,
     LooCvResult,
     Point,
+    RigidCorrespondenceResult,
     TransformResult,
+    fit_affine_transform,
     leave_one_out_cv,
     resolve_fiducial_correspondence,
 )
 from lmd_fiducial_matching.parsers import parse_palmrobo
 from lmd_fiducial_matching.qc import (
     CheckResult,
+    QCResult,
     check_bounds,
     check_flip_expectation,
     check_geometry_degeneracy,
@@ -67,6 +71,7 @@ from lmd_fiducial_matching.qc import (
     check_transform_sanity,
     check_zero_targets,
     find_residual_outlier,
+    run_qc_checks,
 )
 
 FIXTURES_DIR = Path(__file__).parent / "fixtures"
@@ -780,3 +785,161 @@ def test_check_target_radius_fit_is_a_separate_gate_from_check_residuals():
     )
     assert residuals_result.passed is False  # 5.0 > residual_rms_threshold=1.0
     assert target_radius_result.passed is True  # 5.0 <= target_radius=15
+
+
+# ---------------------------------------------------------------------------
+# 3.6 -- QCResult + run_qc_checks (REVISED signature/accuracy_estimate --
+# see plan Section 4.4 item 3.6 and PROGRESS.md for the full discussion)
+# ---------------------------------------------------------------------------
+# run_qc_checks is a PURE WIRING function: it introduces NO new matching/
+# fitting logic -- it calls already-built functions (compute_residuals,
+# find_residual_outlier, leave_one_out_cv) and feeds their outputs into the
+# 7 already-built check functions (3.1, 3.1.1, 3.1.2, 3.2, 3.3's two
+# functions, 3.4, 3.5), plus wraps correspondence_warnings and
+# measured_vs_intended_result into their own CheckResults for the report.
+#
+# accuracy_estimate is a labeled dict {"full_fit_rms": ..., "loo_cv_center_error": ...}
+# -- NOT a single float -- per the user's explicit direction that both
+# numbers are independently important (item 3.1.2's discussion).
+
+_FULL_CONFIG = {
+    "residual_rms_threshold": 50.0,
+    "tolerance_fraction": 1.0,
+    "scale_range": [0.001, 1000.0],
+    "rotation_range": [-180.0, 180.0],
+    "shear_range": [-45.0, 45.0],
+    "margin_fraction": 0.5,
+    "bounds_expansion_factor": 1.25,
+    "expected_flip": False,
+    "max_condition_number": 1.0e6,
+    "rigid_residual_threshold": 1.0,
+}
+
+
+def _clean_comparison_result() -> ComparisonResult:
+    """A minimal, hand-built ComparisonResult representing a clean,
+    already-successful measured-vs-intended check (Section 2.6) -- since
+    compare_measured_vs_intended only ever returns on success (it raises
+    on any real failure), run_qc_checks always receives a result shaped
+    like this one in practice.
+    """
+    rigid_corr = RigidCorrespondenceResult(
+        best_assignment=(0, 1, 2, 3, 4),
+        best_residual=0.0,
+        second_best_residual=1000.0,
+        margin=1000.0,
+    )
+    import numpy as np
+
+    identity_transform = TransformResult(
+        matrix=np.eye(3), scale=(1.0, 1.0), rotation=0.0, shear=0.0, flip_detected=False
+    )
+    return ComparisonResult(
+        resolved_correspondence=rigid_corr,
+        transform=identity_transform,
+        residual=0.0,
+        missing_fiducial_excluded=None,
+    )
+
+
+def _clean_targets() -> list[Point]:
+    centroid_x = sum(p.x for p in _INTENDED) / len(_INTENDED)
+    centroid_y = sum(p.y for p in _INTENDED) / len(_INTENDED)
+    return [Point(name="ROI0", x=centroid_x, y=centroid_y, is_fiducial=False)]
+
+
+def test_run_qc_checks_all_pass_scenario():
+    transform = fit_affine_transform(_INTENDED, _INTENDED)
+    result = run_qc_checks(
+        resolved_candidates=_INTENDED,
+        lmd_fiducials=_INTENDED,
+        transform=transform,
+        transformed_targets=_clean_targets(),
+        target_radius=50,
+        resolved_config=_FULL_CONFIG,
+        correspondence_warnings=[],
+        measured_vs_intended_result=_clean_comparison_result(),
+    )
+    assert isinstance(result, QCResult)
+    assert result.overall_passed is True
+
+
+def test_run_qc_checks_accuracy_estimate_has_both_keys():
+    transform = fit_affine_transform(_INTENDED, _INTENDED)
+    result = run_qc_checks(
+        resolved_candidates=_INTENDED,
+        lmd_fiducials=_INTENDED,
+        transform=transform,
+        transformed_targets=_clean_targets(),
+        target_radius=50,
+        resolved_config=_FULL_CONFIG,
+        correspondence_warnings=[],
+        measured_vs_intended_result=_clean_comparison_result(),
+    )
+    assert "full_fit_rms" in result.accuracy_estimate
+    assert "loo_cv_center_error" in result.accuracy_estimate
+    assert isinstance(result.accuracy_estimate["full_fit_rms"], float)
+    assert isinstance(result.accuracy_estimate["loo_cv_center_error"], float)
+
+
+def test_run_qc_checks_blocks_overall_on_any_failing_check():
+    """A deliberately-too-strict residual_rms_threshold (0.0) must cause
+    check_residuals to fail, which must set overall_passed=False.
+    """
+    strict_config = {**_FULL_CONFIG, "residual_rms_threshold": 0.0}
+    transform = fit_affine_transform(_INTENDED, _INTENDED)
+    result = run_qc_checks(
+        resolved_candidates=_INTENDED,
+        lmd_fiducials=_INTENDED,
+        transform=transform,
+        transformed_targets=_clean_targets(),
+        target_radius=50,
+        resolved_config=strict_config,
+        correspondence_warnings=[],
+        measured_vs_intended_result=_clean_comparison_result(),
+    )
+    assert result.overall_passed is False
+
+
+def test_run_qc_checks_includes_all_expected_check_categories():
+    """Confirms the aggregator actually wires in every check category
+    (not just some) -- checked by message/detail keys rather than exact
+    count, since exact count is an implementation detail.
+    """
+    transform = fit_affine_transform(_INTENDED, _INTENDED)
+    result = run_qc_checks(
+        resolved_candidates=_INTENDED,
+        lmd_fiducials=_INTENDED,
+        transform=transform,
+        transformed_targets=_clean_targets(),
+        target_radius=50,
+        resolved_config=_FULL_CONFIG,
+        correspondence_warnings=["a correspondence warning"],
+        measured_vs_intended_result=_clean_comparison_result(),
+    )
+    all_messages = " ".join(c.message for c in result.checks).lower()
+    # Spot-check that distinguishing vocabulary from several different
+    # checks is present, confirming each one actually ran and contributed.
+    assert "residual" in all_messages
+    assert "target radius" in all_messages or "target_radius" in all_messages
+    assert "loo-cv" in all_messages or "center-point" in all_messages
+    assert "flip" in all_messages
+    assert "condition number" in all_messages
+    assert "hull" in all_messages or "convex" in all_messages
+    assert len(result.checks) >= 8  # 7 per-run checks + at least 1 pass-through
+
+
+def test_run_qc_checks_surfaces_correspondence_warnings_in_report():
+    transform = fit_affine_transform(_INTENDED, _INTENDED)
+    result = run_qc_checks(
+        resolved_candidates=_INTENDED,
+        lmd_fiducials=_INTENDED,
+        transform=transform,
+        transformed_targets=_clean_targets(),
+        target_radius=50,
+        resolved_config=_FULL_CONFIG,
+        correspondence_warnings=["naive positional order was overridden"],
+        measured_vs_intended_result=_clean_comparison_result(),
+    )
+    all_messages = " ".join(c.message for c in result.checks)
+    assert "naive positional order was overridden" in all_messages

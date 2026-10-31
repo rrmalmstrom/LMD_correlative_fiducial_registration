@@ -114,13 +114,29 @@ def test_help_mentions_instrument_type_and_target_radius_default(capsys):
 
 
 def _write_config(tmp_path: Path) -> Path:
+    """Writes a full, lenient QC config -- per item 3.6, run_registration
+    now actually runs run_qc_checks (previously, before Phase 3 existed,
+    these extra keys weren't needed at all). Values are deliberately
+    lenient/permissive so pre-existing passing end-to-end scenarios
+    continue to pass now that QC actually runs; tests that specifically
+    want a QC check to FAIL override individual keys via `extra_yaml`.
+    """
     config_path = tmp_path / "config.yaml"
     config_path.write_text(
         "defaults:\n"
         "  margin_fraction: 0.5\n"
         "  rigid_residual_threshold: 1.0\n"
+        "  residual_rms_threshold: 50.0\n"
+        "  tolerance_fraction: 1.0\n"
+        "  scale_range: [0.001, 1000.0]\n"
+        "  rotation_range: [-180.0, 180.0]\n"
+        "  shear_range: [-45.0, 45.0]\n"
+        "  expected_flip: false\n"
+        "  max_condition_number: 1.0e+6\n"
+        "  bounds_expansion_factor: 1.25\n"
         "instruments:\n"
         "  generic_csv: {}\n"
+        "  palmrobo: {}\n"
     )
     return config_path
 
@@ -246,6 +262,84 @@ def test_run_registration_raises_immediately_on_duplicate_target_name(tmp_path):
             prompt_fn=lambda message: True,
         )
     assert not output_path.exists()
+
+
+# ---------------------------------------------------------------------------
+# 3.6 -- run_qc_checks wired into run_registration: any failing QC check
+# must unconditionally block output, no override of any kind.
+# ---------------------------------------------------------------------------
+
+
+def test_run_registration_blocks_output_when_qc_fails(tmp_path):
+    """Per plan Section 3.6, run_registration must now actually run
+    run_qc_checks and unconditionally refuse to write output when
+    overall_passed=False -- no --force-equivalent exists anywhere.
+    Uses the SAME clean, matching fixture pair as the 2.8 integration test
+    (correspondence/measured-vs-intended both resolve cleanly), but with a
+    deliberately impossible residual_rms_threshold (0.0) so check_residuals
+    is guaranteed to fail regardless of the (already-clean) geometry.
+    """
+    lmd_fiducials_path = FIXTURES_DIR / "palmrobo_matching_generic_instrument.txt"
+    intended_fiducials_path = tmp_path / "intended.txt"
+    intended_fiducials_path.write_text(lmd_fiducials_path.read_text())
+    instrument_path = FIXTURES_DIR / "generic_instrument.csv"
+
+    config_path = tmp_path / "config.yaml"
+    config_path.write_text(
+        "defaults:\n"
+        "  margin_fraction: 0.5\n"
+        "  rigid_residual_threshold: 1.0\n"
+        "  residual_rms_threshold: 0.0\n"  # impossible to satisfy -> guaranteed fail
+        "  tolerance_fraction: 1.0\n"
+        "  scale_range: [0.001, 1000.0]\n"
+        "  rotation_range: [-180.0, 180.0]\n"
+        "  shear_range: [-45.0, 45.0]\n"
+        "  expected_flip: false\n"
+        "  max_condition_number: 1.0e+6\n"
+        "  bounds_expansion_factor: 1.25\n"
+        "instruments:\n"
+        "  generic_csv: {}\n"
+    )
+    output_path = tmp_path / "output.txt"
+
+    with pytest.raises(RuntimeError, match="QC"):
+        run_registration(
+            lmd_fiducials_path=lmd_fiducials_path,
+            instrument_path=instrument_path,
+            instrument_type="generic_csv",
+            intended_fiducials_path=intended_fiducials_path,
+            config_path=config_path,
+            output_path=output_path,
+            target_radius=15,
+            prompt_fn=lambda message: True,
+        )
+    assert not output_path.exists()
+
+
+def test_run_registration_writes_output_when_qc_passes(tmp_path):
+    """Confirms the inverse of the above with the SAME scenario but a
+    lenient config: QC passing must NOT block the normal write path --
+    this is effectively a regression guard that wiring in QC didn't
+    accidentally break the already-working 2.8 integration scenario.
+    """
+    lmd_fiducials_path = FIXTURES_DIR / "palmrobo_matching_generic_instrument.txt"
+    intended_fiducials_path = tmp_path / "intended.txt"
+    intended_fiducials_path.write_text(lmd_fiducials_path.read_text())
+    instrument_path = FIXTURES_DIR / "generic_instrument.csv"
+    config_path = _write_config(tmp_path)
+    output_path = tmp_path / "output.txt"
+
+    run_registration(
+        lmd_fiducials_path=lmd_fiducials_path,
+        instrument_path=instrument_path,
+        instrument_type="generic_csv",
+        intended_fiducials_path=intended_fiducials_path,
+        config_path=config_path,
+        output_path=output_path,
+        target_radius=15,
+        prompt_fn=lambda message: True,
+    )
+    assert output_path.exists()
 
 
 # ---------------------------------------------------------------------------
