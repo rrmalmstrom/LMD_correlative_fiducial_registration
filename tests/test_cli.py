@@ -343,6 +343,102 @@ def test_run_registration_writes_output_when_qc_passes(tmp_path):
 
 
 # ---------------------------------------------------------------------------
+# 3.7/3.8 -- run_registration must always generate the three Section 3.7
+# plots plus a Markdown QC report (regardless of pass/fail), alongside the
+# LMD output file.
+# ---------------------------------------------------------------------------
+
+
+def test_run_registration_always_produces_plots_and_qc_report(tmp_path):
+    """Per plan Section 3.7 ("always generate this plot for every run")
+    and Section 3.8 ("write this to a .md file alongside the CLI's output
+    CSV"), run_registration must produce all three plot PNGs plus a
+    Markdown QC report file, in addition to the LMD output file, on a
+    normal passing run.
+    """
+    lmd_fiducials_path = FIXTURES_DIR / "palmrobo_matching_generic_instrument.txt"
+    intended_fiducials_path = tmp_path / "intended.txt"
+    intended_fiducials_path.write_text(lmd_fiducials_path.read_text())
+    instrument_path = FIXTURES_DIR / "generic_instrument.csv"
+    config_path = _write_config(tmp_path)
+    output_path = tmp_path / "output.txt"
+
+    run_registration(
+        lmd_fiducials_path=lmd_fiducials_path,
+        instrument_path=instrument_path,
+        instrument_type="generic_csv",
+        intended_fiducials_path=intended_fiducials_path,
+        config_path=config_path,
+        output_path=output_path,
+        target_radius=15,
+        prompt_fn=lambda message: True,
+    )
+
+    assert output_path.exists()
+    report_path = tmp_path / "output_qc_report.md"
+    overview_path = tmp_path / "output_overview.png"
+    residuals_path = tmp_path / "output_residuals.png"
+    targets_path = tmp_path / "output_targets.png"
+
+    assert report_path.exists()
+    assert overview_path.exists() and overview_path.stat().st_size > 0
+    assert residuals_path.exists() and residuals_path.stat().st_size > 0
+    assert targets_path.exists() and targets_path.stat().st_size > 0
+
+    report_text = report_path.read_text()
+    assert "PASS" in report_text
+    assert "output_overview.png" in report_text
+    assert "output_residuals.png" in report_text
+    assert "output_targets.png" in report_text
+
+
+def test_run_registration_produces_qc_report_even_when_qc_fails(tmp_path):
+    """The QC report (and plots) must still be written even when the run
+    overall fails QC -- the report's whole purpose is explaining WHY it
+    failed. Only the final LMD output file is withheld on failure.
+    """
+    lmd_fiducials_path = FIXTURES_DIR / "palmrobo_matching_generic_instrument.txt"
+    intended_fiducials_path = tmp_path / "intended.txt"
+    intended_fiducials_path.write_text(lmd_fiducials_path.read_text())
+    instrument_path = FIXTURES_DIR / "generic_instrument.csv"
+
+    config_path = tmp_path / "config.yaml"
+    config_path.write_text(
+        "defaults:\n"
+        "  margin_fraction: 0.5\n"
+        "  rigid_residual_threshold: 1.0\n"
+        "  residual_rms_threshold: 0.0\n"  # guaranteed fail
+        "  tolerance_fraction: 1.0\n"
+        "  scale_range: [0.001, 1000.0]\n"
+        "  rotation_range: [-180.0, 180.0]\n"
+        "  shear_range: [-45.0, 45.0]\n"
+        "  expected_flip: false\n"
+        "  max_condition_number: 1.0e+6\n"
+        "  bounds_expansion_factor: 1.25\n"
+        "instruments:\n"
+        "  generic_csv: {}\n"
+    )
+    output_path = tmp_path / "output.txt"
+
+    with pytest.raises(RuntimeError, match="QC"):
+        run_registration(
+            lmd_fiducials_path=lmd_fiducials_path,
+            instrument_path=instrument_path,
+            instrument_type="generic_csv",
+            intended_fiducials_path=intended_fiducials_path,
+            config_path=config_path,
+            output_path=output_path,
+            target_radius=15,
+            prompt_fn=lambda message: True,
+        )
+
+    assert not output_path.exists()
+    report_path = tmp_path / "output_qc_report.md"
+    assert report_path.exists()
+    assert "FAIL" in report_path.read_text()
+
+
+# ---------------------------------------------------------------------------
 # 2.8 Phase 2 integration test -- literal plan scenario: synthetic PALMRobo
 # fiducials-only fixture + synthetic generic-CSV instrument fixture
 # (matching fiducials in correct position plus a few target points).

@@ -45,7 +45,13 @@ from lmd_fiducial_matching.parsers import (
     parse_palmrobo,
     select_parser,
 )
+from lmd_fiducial_matching.plotting import (
+    plot_fiducial_constellation,
+    plot_residuals_vs_target_radius,
+    plot_targets_overview,
+)
 from lmd_fiducial_matching.qc import find_residual_outlier, run_qc_checks
+from lmd_fiducial_matching.reporting import generate_qc_report
 from lmd_fiducial_matching.writer import write_palmrobo
 
 
@@ -198,21 +204,30 @@ def run_registration(
          any failure, so a normal return means it passed.
       9. fit_affine_transform(resolved_candidates, lmd_fiducials) -- the
          actual instrument-to-LMD registration transform.
-      10. apply_transform(transform, targets) -- transformed target
-          coordinates in the LMD frame.
+      10. apply_transform(transform, targets/resolved_candidates) --
+          transformed target and fiducial coordinates in the LMD frame.
       11. run_qc_checks(...) (plan Section 3.6) -- runs ALL Phase 3
           checks (3.1-3.5) and surfaces the Phase 1 correspondence
-          warnings + Section 2.6 measured-vs-intended result. If
-          `overall_passed` is False, this function raises RuntimeError
-          IMMEDIATELY -- the output file is NEVER written in that case.
-          There is no override of any kind (no `--force`-equivalent
-          flag exists anywhere in this tool), consistent with the
-          project's "fail hard, fail fast" design principle.
-      12. extract_row_metadata(lmd_fiducials_path) +
+          warnings + Section 2.6 measured-vs-intended result.
+      12. plot_fiducial_constellation / plot_residuals_vs_target_radius /
+          plot_targets_overview (plan Section 3.7) -- all THREE plots are
+          ALWAYS generated (pass or fail), saved alongside output_path.
+      13. generate_qc_report(...) (plan Section 3.8) -- the Markdown QC
+          report is ALWAYS written (pass or fail) and also printed to the
+          terminal -- its whole purpose is explaining the run's outcome,
+          including WHY it failed if it did.
+      14. If `qc_result.overall_passed` is False, this function raises
+          RuntimeError IMMEDIATELY -- the final LMD output file is NEVER
+          written in that case (though the plots/report from steps 12-13
+          already were). There is no override of any kind (no
+          `--force`-equivalent flag exists anywhere in this tool),
+          consistent with the project's "fail hard, fail fast" design
+          principle.
+      15. extract_row_metadata(lmd_fiducials_path) +
           build_target_metadata_rows(...) -- real per-row metadata for
           the writer (Section 2.5).
-      13. write_palmrobo(...) -- the final LMD-importable output file.
-          Only ever reached if step 11's QC gate passed.
+      16. write_palmrobo(...) -- the final LMD-importable output file.
+          Only ever reached if step 14's QC gate passed.
     """
     config = load_config(config_path)
     resolved_config = resolve_instrument_config(config, instrument_type)
@@ -245,6 +260,10 @@ def run_registration(
 
     transform = fit_affine_transform(resolved.resolved_candidates, lmd_fiducials)
     transformed_targets = apply_transform(transform, targets)
+    transformed_fiducials = apply_transform(transform, resolved.resolved_candidates)
+    per_point_residuals, rms = compute_residuals(
+        transform, resolved.resolved_candidates, lmd_fiducials
+    )
 
     qc_result = run_qc_checks(
         resolved_candidates=resolved.resolved_candidates,
@@ -256,6 +275,51 @@ def run_registration(
         correspondence_warnings=resolved.warnings,
         measured_vs_intended_result=comparison_result,
     )
+
+    # Plots and the Markdown QC report are ALWAYS generated (plan Sections
+    # 3.7/3.8), regardless of whether QC passed or failed -- the report's
+    # whole purpose is explaining WHY a run failed, so it must exist even
+    # when the final LMD output file is withheld below.
+    output_path = Path(output_path)
+    plot_paths = {
+        "overview": output_path.with_name(f"{output_path.stem}_overview.png"),
+        "residuals": output_path.with_name(f"{output_path.stem}_residuals.png"),
+        "targets": output_path.with_name(f"{output_path.stem}_targets.png"),
+    }
+    plot_fiducial_constellation(
+        lmd_fiducials=lmd_fiducials,
+        predicted_fiducials=transformed_fiducials,
+        per_point_residuals=per_point_residuals,
+        rms=rms,
+        output_path=plot_paths["overview"],
+    )
+    plot_residuals_vs_target_radius(
+        lmd_fiducials=lmd_fiducials,
+        predicted_fiducials=transformed_fiducials,
+        target_radius=target_radius,
+        output_path=plot_paths["residuals"],
+    )
+    plot_targets_overview(
+        lmd_fiducials=lmd_fiducials,
+        transformed_targets=transformed_targets,
+        output_path=plot_paths["targets"],
+    )
+
+    report_text = generate_qc_report(
+        qc_result=qc_result,
+        plot_paths={key: path.name for key, path in plot_paths.items()},
+        run_metadata={
+            "lmd_fiducials_path": str(lmd_fiducials_path),
+            "instrument_path": str(instrument_path),
+            "instrument_type": instrument_type,
+            "intended_fiducials_path": str(intended_fiducials_path),
+            "target_radius": target_radius,
+        },
+    )
+    report_path = output_path.with_name(f"{output_path.stem}_qc_report.md")
+    report_path.write_text(report_text)
+    print(report_text)
+
     if not qc_result.overall_passed:
         failing_messages = [
             c.message for c in qc_result.checks if c.severity == "fail" and not c.passed
@@ -280,11 +344,10 @@ def run_registration(
     # Fiducial output rows use the TRANSFORMED fiducial positions (per
     # Section 2.5's design: this lets the operator physically verify the
     # transform at each fiducial mark, not a pass-through of the LMD
-    # file's own ground-truth fiducial X,Y).
-    transformed_fiducials = apply_transform(transform, resolved.resolved_candidates)
+    # file's own ground-truth fiducial X,Y). `transformed_fiducials` was
+    # already computed above (reused here, and by the plots/report) --
     # transformed_fiducials[i] corresponds to lmd_fiducials[i] (resolved
-    # order matches reference order) -- but we want the LMD fiducials'
-    # own names/metadata with the transformed coordinates.
+    # order matches reference order).
     output_fiducial_points = [
         lmd_fiducials[i]._replace(
             x=transformed_fiducials[i].x, y=transformed_fiducials[i].y

@@ -10,3 +10,7 @@ dist/
 *.egg
 .venv/
 venv/
+
+# Draft/example plot outputs -- scratch space for reviewing plot designs
+# before finalizing plotting.py (Section 3.7); never committed.
+tmp_plot_drafts/*.png

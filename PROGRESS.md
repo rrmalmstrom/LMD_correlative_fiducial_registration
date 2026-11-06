@@ -1038,8 +1038,28 @@ of the above. NEXT: Phase 2, starting with item 2.1 (YAML config module))
       integration scenario still works now that QC actually runs). Full
       suite: 205/205 passing; `black .` reported no changes needed on the
       final pass.
-- [ ] 3.7 Matplotlib QC plot
-- [ ] 3.8 Markdown QC report generator
+- [x] 3.7 Matplotlib QC plots (REVISED to THREE plot functions, designed
+      interactively via draft PNGs in tmp_plot_drafts/ before any
+      plotting.py code was written -- see the dated Notes entries below
+      for the full design session AND the implementation session).
+      IMPLEMENTED (2026-11-06), 7/7 new tests passing in
+      tests/test_plotting.py: (1) `plot_fiducial_constellation` (overview,
+      mm axes, expected-vs-predicted fiducials + residual arrows, fixed
+      production title "Overview of fiducial fit"); (2)
+      `plot_residuals_vs_target_radius` (ΔX/ΔY in µm relative to origin,
+      target-radius reference circle, fiducial-name-only labels, no
+      numeric magnitudes on the plot itself -- those go in the 3.8 report
+      table instead); (3) `plot_targets_overview` (mm axes, the 5 MEASURED
+      LMD fiducials labeled m0-m4, plus transformed target/ROI points
+      numbered 1,2,3... by instrument-file order, numbers rendered INSIDE
+      each marker, no residuals for targets).
+- [x] 3.8 Markdown QC report generator (REVISED -- embeds all 3 plots
+      from 3.7 above, plus a per-fiducial residual table carrying the
+      exact µm values deliberately omitted from plot #2). IMPLEMENTED
+      (2026-11-06): `generate_qc_report(qc_result, plot_paths, run_metadata)
+      -> str` in reporting.py; WIRED into `run_registration` (cli.py),
+      which now always generates all 3 plots + writes/prints the Markdown
+      report, pass or fail, before the QC-gate raise.
 - [ ] 3.8.1 Upgrade `lmd-preview-qc` to use the new Markdown/plot reporting
       (NEW item, added 2026-10-30 during Phase 3 kickoff discussion -- see
       the dated Notes entry below for the full discussion. Section 2.9's
@@ -2645,10 +2665,247 @@ of the above. NEXT: Phase 2, starting with item 2.1 (YAML config module))
   "no change needed," and that is a legitimate, valuable result of the
   process, not a wasted round of discussion.
 
-  **NEXT: item 3.7** (`plot_fiducial_constellation`, plotting.py) --
-  scatter-plot the LMD-frame expected fiducial positions and the
-  instrument-frame fiducials after applying the fitted transform, draw
-  labeled residual vectors (arrows) connecting expected->predicted for
-  each fiducial, label each point by name, save as PNG. Always generated
-  for every run (not only on failure). `matplotlib` is already a pinned
-  dependency (environment.yml, Phase 0) -- no new dependency expected.
+  **NEXT: item 3.7** (plotting.py) -- scatter-plot the LMD-frame expected
+  fiducial positions and the instrument-frame fiducials after applying the
+  fitted transform, draw labeled residual vectors (arrows) connecting
+  expected->predicted for each fiducial, label each point by name, save as
+  PNG. Always generated for every run (not only on failure). `matplotlib`
+  is already a pinned dependency (environment.yml, Phase 0) -- no new
+  dependency expected.
+- **2026-11-06 -- item 3.7 plot DESIGN finalized via an interactive,
+  draft-PNG-based review session, BEFORE any plotting.py code was
+  written.** Per explicit user direction at the session's start: this was
+  an interactive back-and-forth, generating real draft PNGs into a
+  dedicated scratch directory (`tmp_plot_drafts/`, already present as an
+  empty placeholder from an earlier session with a `.gitkeep`) for the
+  user's own visual review, round-by-round, refining each plot's design
+  before moving to the next. **Critical process rule, stated explicitly
+  and repeatedly by the user and followed throughout**: the agent must
+  NEVER attempt to open/analyze/visually-inspect the generated .png files
+  itself (via any image-reading tool) -- only the human operator reviews
+  them. All reasoning about what a draft looks like is grounded in the
+  KNOWN INPUT DATA fed into the plotting code (e.g. "m2 was perturbed by
+  (500,-350)um, so its residual arrow should be large"), never in any
+  attempted visual inspection of the output file itself.
+
+  **Three distinct plot types were identified and designed, not one** --
+  this was itself a correction to the plan's original Section 3.7 (which
+  specified only `plot_fiducial_constellation`), surfaced directly by the
+  user at the very start: "I want to make three different plots."
+
+  **Plot #1 -- `plot_fiducial_constellation` (the "overview" plot).**
+  Shows the LMD-frame expected (measured-at-LMD) fiducial positions and
+  the instrument-frame fiducials after applying the fitted transform,
+  overlaid with labeled residual-vector arrows (expected->predicted) and
+  each point labeled by fiducial name (m0-m4). Two example draft PNGs were
+  generated using the REAL core functions (`fit_affine_transform`,
+  `apply_transform`, `compute_residuals`) and the real m0-m4 constellation
+  geometry, not hand-faked pictures: a noise-free "perfect fit" case
+  (residual ~0 everywhere) and an "imperfect fit" case (one fiducial's
+  expected position deliberately perturbed). **Iteration history**: (1)
+  the user's FIRST request for the imperfect-fit example used only a
+  40um nudge on m2, which the user correctly flagged as "tiny, I can
+  barely tell the difference" against the real constellation's
+  ~8000x8900um footprint -- fixed by increasing the perturbation to
+  (500,-350)um (several percent of the footprint, unmistakably visible at
+  that scale); (2) the user requested the title be simplified to a fixed,
+  non-scenario-specific "Overview of fiducial fit" (earlier drafts used
+  descriptive titles like "Example 1: Perfect fit (synthetic, noise-free)"
+  purely for the reviewer's benefit -- the user correctly identified these
+  parenthetical scenario notes should NOT appear in a real production
+  report, since a real run has no "synthetic/perfect-fit" concept); (3)
+  the user requested axes be converted from micrometers to MILLIMETERS
+  (the constellation's multi-mm physical footprint reads more naturally in
+  mm than as 6-digit micrometer numbers) -- implemented as a pure
+  display-time division by 1000 in the plotting code, with the underlying
+  `Point.x/y` data remaining micrometers throughout (no change to any core
+  math). Once satisfied, the user confirmed "Plot #1 (overview) is good."
+
+  **Plot #2 -- `plot_residuals_vs_target_radius` (NEW function, not in the
+  original plan at all).** Per the user's own description: "I want to
+  plot just the residuals of the fitted fiducials... the axes [should be]
+  delta X and delta Y... plotted relative to the 0,0 point... [which]
+  should also show, for reference, the target radius range." This answers
+  a genuinely different operator question than plot #1: not "where are my
+  fiducials physically on the slide," but "how far off is my fit landing,
+  relative to how forgiving my target size actually is." Implemented as a
+  scatter of each fiducial's (predicted-expected) delta vector relative to
+  a common origin, with a dashed reference circle at the operator-supplied
+  `--target-radius` (15um in the draft example; a real per-run value in
+  production) and an explicit origin marker. **Iteration history**: (1)
+  the user asked for a scenario specifically exercising "4 fiducials
+  including the center... all less than the target radius and... one
+  fiducial that is two [times] larger than the target radius" -- built as
+  a THIRD, hand-crafted (not fit-derived) example with exact deltas
+  specified directly in code (not emergent from a real perturbation) so
+  the magnitudes could be verified precisely via console output rather
+  than visual inspection: m0=7.07um, m1=8.54um, m3=11.66um, m4=8.06um (all
+  under 15um), m2=30.00um (exactly 2x) -- printed to the console
+  explicitly so the exact numeric design could be confirmed independent of
+  the image itself; (2) the user requested removing the per-point numeric
+  residual label (e.g. "m1 (8.5um)") from the plot, since "those residuals
+  can go into a table in the [Markdown] report" -- the plot's job is
+  simplified to "which fiducials are inside vs. outside the tolerance
+  circle, at a glance," with exact numbers deferred entirely to 3.8's
+  report; (3) same production-title fix as plot #1 (fixed string "Fiducial
+  fit residuals vs. target radius", no scenario-specific parenthetical
+  text). A real matplotlib usage bug was also found and fixed during this
+  plot's draft iteration (not user-reported, caught via the tool's own
+  stderr warning): setting `ax.set_xlim`/`set_ylim` AFTER
+  `ax.set_aspect("equal", adjustable="datalim")` caused matplotlib to
+  silently override the requested limits ("Ignoring fixed y limits to
+  fulfill fixed data aspect..."), which would have distorted the
+  target-radius circle into an ellipse at non-square figure extents --
+  fixed by setting limits FIRST, then `adjustable="box"` (not
+  `"datalim"`), confirmed by the warning disappearing on the next run. The
+  user confirmed "Plot #2 (residuals) is good" once this visual-distortion
+  bug was gone and both direction's requests were satisfied.
+
+  **Plot #3 -- `plot_targets_overview` (NEW function, not in the original
+  plan at all).** Per the user's own description: unlike plot #1, this
+  "won't look very much like the full constellation" plot -- it shows
+  "just the 5 measured fiducials, not the transformed coordinates,"
+  PLUS "the locations of the regions of interest," labeled "1,2,3,4 and
+  so on based upon how they are ordered in the input file provided from
+  the other instrument," with explicitly "no residual calculations for
+  those regions of interest" (there is no independent ground-truth target
+  position to compare against, unlike fiducials). This answers a third,
+  distinct operator question: "given this fit, where will my actual
+  dissection targets end up, physically, relative to the real fiducial
+  constellation on the slide" -- a final, practical "does this look like a
+  sane place to cut" sanity view. Implemented with the 5 measured LMD
+  fiducials (labeled m0-m4) plus synthetic transformed target/ROI points
+  (labeled numerically by instrument-file order, NOT by whatever name
+  string the instrument file itself used for them), axes in millimeters
+  (consistent with plot #1), no residual arrows/calculations drawn for any
+  target. **Iteration history**: the user's only requested change was
+  "put the region of interest number inside the symbol" without making
+  "the symbols much bigger than they are right now" -- implemented by
+  modestly increasing the triangle marker size (s=70 -> s=140, enough to
+  legibly fit one centered digit, explicitly NOT a dramatic size increase)
+  and rendering each number as white, bold, centered text directly inside
+  its marker via a small negative y-offset (accounting for a "^" triangle
+  marker's visual centroid sitting slightly above its (x,y) anchor point).
+  The user confirmed "Good, this plot design is done" after this change.
+
+  **A related design/workflow question was asked and answered before
+  moving to implementation**: "can [the plots] be part of the .md output
+  file?" -- confirmed yes, this is exactly how Section 3.8
+  (`generate_qc_report`) was already designed: Markdown's standard image
+  syntax (`![alt](relative/path.png)`) embeds a saved PNG directly, so
+  once `plotting.py` saves the three PNGs to disk, `reporting.py` only
+  needs to reference their relative paths in the generated `.md` file
+  (both files living in the same output directory makes this a simple
+  relative filename reference, not an absolute path).
+
+  **Plan document updated accordingly, BEFORE any plotting.py code was
+  written** (per explicit user direction: "update the plan and progress
+  docs first, then begin TDD"): Section 4.4 item 3.7 rewritten in full
+  with all three function signatures, their distinct purposes, and the
+  specific design decisions above (mm vs. um axis choice per plot,
+  fixed-vs-scenario-specific titles, no-magnitude-labels-on-plot-#2,
+  numbers-inside-markers-on-plot-#3); Section 3.8 rewritten to accept a
+  `plot_paths: dict[str, Path]` (keyed by a stable plot identifier, e.g.
+  `{"overview":..., "residuals":..., "targets":...}`) instead of a single
+  `plot_path`, and to specify a NEW per-fiducial residual table carrying
+  the exact micrometer values deliberately omitted from plot #2; Section
+  3.8.1 updated to reference "all three plots" instead of a single
+  constellation plot, and to note `plot_targets_overview` is skipped (or
+  rendered fiducials-only) when the preview instrument file has zero
+  targets (Section 3.1.1's calibration-only-run case); Section 3 (repo
+  structure)'s `plotting.py`/`reporting.py` module-responsibility summary
+  line updated to mention three plot functions instead of one.
+
+  **Four scratch files exist in `tmp_plot_drafts/` as of this entry, NONE
+  of which are part of the shipped package** (all `*.png` outputs there
+  are gitignored; the three `draft_*.py` scripts themselves are NOT
+  gitignored and remain as a record of exactly how each example was
+  constructed, in case useful as a reference while implementing the real
+  `plotting.py`): `draft_constellation_plot.py` (plot #1),
+  `draft_residual_plot.py` (plot #2), `draft_targets_plot.py` (plot #3).
+
+  **No `plotting.py` code was written in this entry** -- this was a pure,
+  interactive DESIGN session using throwaway draft scripts, exactly
+  mirroring this project's established "numerically verify / concretely
+  demonstrate before implementing" discipline (see the 3.4/3.5 entries
+  above), but for VISUAL design review instead of numeric verification.
+  Full suite unchanged at 205/205 (no package code touched).
+
+  **NEXT: begin TDD implementation of the three finalized plot functions
+  in `plotting.py`** (`plot_fiducial_constellation`,
+  `plot_residuals_vs_target_radius`, `plot_targets_overview`), per the
+  now-finalized Section 4.4 item 3.7 designs above -- one function at a
+  time, write a failing test first (confirms the PNG is produced,
+  non-empty, and structurally sane -- e.g. via `matplotlib`'s object
+  introspection, NOT via any visual/pixel inspection, consistent with the
+  project's "never examine the .png output files" rule), then implement,
+  then move to the next. After all three are done, item 3.8
+  (`generate_qc_report`) needs its `plot_paths` dict wiring and new
+  per-fiducial residual table.
+- **2026-11-06 (continued) -- item 3.7 IMPLEMENTED in full, all three plot
+  functions, TDD, first implementation attempt green across the board.**
+  Since the design itself was already fully finalized interactively in the
+  immediately-preceding session (every function signature, axis unit,
+  title string, and visual element had already been agreed via the
+  draft-PNG review), this item involved essentially zero NEW design
+  questions -- it was a direct, mechanical translation of the three
+  `tmp_plot_drafts/draft_*.py` scripts' already-reviewed logic into real,
+  tested `plotting.py` functions.
+
+  **`tests/test_plotting.py` created** (7 tests, written first): 2 tests
+  for `plot_fiducial_constellation` (produces a non-empty PNG; raises
+  `ValueError` on mismatched `lmd_fiducials`/`predicted_fiducials`/
+  `per_point_residuals` lengths), 3 for `plot_residuals_vs_target_radius`
+  (produces a non-empty PNG; a dedicated test confirming the target-radius
+  reference circle is rendered at the EXACT configured radius -- verified
+  via a `plt.Circle`-constructor spy/monkeypatch capturing the `.radius`
+  attribute at call time, NOT via any visual/pixel inspection of the saved
+  image, consistent with the project's "never examine the .png output
+  files" rule; raises on mismatched lengths), 2 for `plot_targets_overview`
+  (produces a non-empty PNG with fiducials+targets; explicitly handles the
+  zero-targets/calibration-only case, per Section 3.1.1, without raising).
+
+  **`src/lmd_fiducial_matching/plotting.py` implemented** (previously an
+  8-line docstring-only stub): all three functions ported directly from
+  the already-reviewed draft scripts, with the following REAL
+  (non-draft-script) additions appropriate for shipped, tested code that
+  the drafts didn't need: (1) explicit `ValueError`-raising length checks
+  on `plot_fiducial_constellation`/`plot_residuals_vs_target_radius`'s
+  paired-list arguments (the drafts had no such guard, since the drafts'
+  own hand-built example data was always correct by construction); (2)
+  `plot_targets_overview` explicitly tested AND confirmed to handle an
+  EMPTY `transformed_targets` list without error (guarded by `if
+  len(target_xy):` before any target-specific scatter/annotation calls);
+  (3) module-level docstring rewritten to describe all three functions'
+  distinct purposes together (mirroring the now-revised plan Section 3.7
+  text) rather than the original single-function description.
+
+  **All 7 tests passed on the FIRST run** -- no bugs found, no corrections
+  needed. This is attributed directly to the preceding interactive design
+  session having already surfaced and fixed the two real issues that
+  WOULD otherwise have been bugs here (the too-small-to-see perturbation
+  magnitude, and the `set_xlim`/`set_aspect` ordering bug that would have
+  distorted the target-radius circle) BEFORE any shipped code was written
+  -- a concrete illustration of why the user's "let's design this
+  interactively with draft PNGs first" approach paid off at implementation
+  time, directly parallel to the 3.5 entry's own observation that prior
+  conceptual rigor produced a bug-free first implementation.
+
+  **Full suite: 212/212 passing** (205 + 7); `black .` reported no changes
+  needed on `plotting.py`/`test_plotting.py` (both were already
+  black-formatted, likely because the draft scripts they were adapted from
+  had themselves been kept reasonably tidy throughout the design session).
+
+  **NEXT: item 3.8** (`generate_qc_report`, reporting.py) -- per the
+  REVISED Section 4.4 item 3.8 text (updated during the same design
+  session as 3.7, before any 3.7 code existed): accepts a
+  `plot_paths: dict[str, Path]` (keyed by a stable identifier, e.g.
+  `{"overview": ..., "residuals": ..., "targets": ...}`) instead of a
+  single `plot_path`; must render a NEW per-fiducial residual table (name,
+  residual magnitude in µm) carrying the exact numeric values deliberately
+  omitted from `plot_residuals_vs_target_radius`'s own visual design; must
+  embed all three images via standard Markdown image syntax; and must
+  still include the overall PASS/FAIL banner, the (now two-key)
+  `accuracy_estimate` dict, a per-check breakdown table, and the
+  correspondence/measured-vs-intended warnings log, per the plan's
+  existing (now-revised) acceptance criteria.
