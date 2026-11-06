@@ -999,6 +999,17 @@ of the above. NEXT: Phase 2, starting with item 2.1 (YAML config module))
       expanded boundary could be verified by exact arithmetic. Full
       suite: 192/192 passing; `black .` reformatted qc.py only (not
       test_qc.py this time), re-verified green.
+      **[ ] REVISED again, 2026-11-06, during item 3.9's kickoff
+      discussion (design finalized, NOT YET IMPLEMENTED as of this
+      checklist entry -- see the dated 2026-11-06 Notes entry below for
+      the full discussion)**: `check_bounds` changes from
+      `severity="fail"` to `severity="warn"` (a single out-of-bounds
+      target must no longer unconditionally fail the whole run), its
+      `details` gain per-target distance-outside-boundary and percent-
+      of-total, and a NEW `resolve_out_of_bounds_targets` function
+      (core.py) adds a two-prompt interactive warn-and-ask flow (proceed?
+      -> include-or-exclude?, default exclude) wired into
+      `run_registration` before QC/plots/report.
 - [x] 3.6 QC aggregation & enforcement (DONE, 2026-10-30 -- see the dated
       Notes entry below for the full design discussion, including two
       real clarifications resolved via explicit user pushback before
@@ -3098,3 +3109,181 @@ of the above. NEXT: Phase 2, starting with item 2.1 (YAML config module))
   check(s) failed. Followed by item 3.10 (final consolidation: full
   `pytest` + `black --check .` across the whole package, confirming the
   Phase 1-3 exit criteria are jointly met).
+- **2026-11-06 (continued) -- item 3.9 kickoff discussion, a fully
+  conversational design-review session (NO code written yet) that
+  surfaced and resolved several real questions/corrections before any
+  integration tests were written. Per explicit user direction mid-session
+  ("summarize in plain language," repeated direct pushback on jumping
+  ahead to code), this was handled as a pure discussion phase first.**
+
+  **Part 1 -- clarifying what 3.9 is actually for, in plain language.**
+  The user asked for a plain-language summary of 3.9's goal before any
+  further discussion. Answered: 3.9 is a final "does the whole machine
+  work together end-to-end on realistic bad inputs" check -- previously
+  every check/function was tested in isolation with hand-built data; 3.9
+  runs the REAL `run_registration` CLI pipeline (real file parsing, real
+  config loading, the works) against several kinds of corrupted sample
+  data, confirming each is actually caught with a clear explanation,
+  not silently mishandled.
+
+  **Part 2 -- a real distinction surfaced for the plan's "wrong fiducial
+  count" and "ambiguous correspondence" scenarios.** Both are caught by
+  an EARLY HARD GATE (`split_fiducials_and_targets` / `resolve_fiducial_correspondence`)
+  that raises BEFORE a transform is ever fit -- meaning neither ever
+  reaches `run_qc_checks`/`QCResult` at all, unlike the plan's literal
+  text implying all 5 scenarios should show up as `overall_passed=False`.
+  The user asked a genuinely important clarifying question here: "didn't
+  these already have tests? why test them again?" -- answered by
+  confirming directly (via `search_files`, not assumption) that the
+  EXISTING tests for these two scenarios (in `test_core.py`) test the
+  underlying `core.py` functions in ISOLATION with hand-built `Point`
+  lists -- a genuinely different, narrower claim than "this behavior
+  survives being wired into the real, full CLI pipeline" (real file I/O,
+  config loading, parser dispatch, etc.), which is what 3.9 specifically
+  adds and what was confirmed to NOT already exist anywhere (`grep`'d
+  `test_cli.py` directly for "fewer rows"/"ambiguous"/`RuntimeError` --
+  zero hits outside the already-known QC-gate tests).
+
+  **Part 2b -- a real, important clarification about N and the
+  missing-fiducial rescue (Section 2.6), raised by the user.** The user
+  correctly flagged a potential conflict: doesn't the tool already allow
+  using FEWER than N fiducials in some cases (the Section 2.6 rescue
+  flow)? Resolved by distinguishing TWO genuinely different "fewer
+  fiducials" scenarios that don't conflict: (1) the Section 2.6 rescue
+  ONLY applies to the LMD-measured-vs-intended/etched comparison (both
+  always LMD-frame files) -- it can identify and exclude ONE missing
+  fiducial there, changing what `N` ends up being; (2) separately, ONCE
+  `N` is determined (potentially already reduced by the rescue flow), the
+  tool checks whether the OTHER (non-LMD) instrument's file has at LEAST
+  `N` total rows to split into fiducial-candidates-vs-targets --
+  `split_fiducials_and_targets` raises immediately if not, since there's
+  no plausible rescue for a file that simply doesn't have enough rows to
+  work with at all (the user's own words: "if the total [row] count was
+  just less than the total number of fiducials... it should just fail,
+  there are not enough fiducials or regions of interest to be worth our
+  time" -- confirming the CURRENT behavior is already correct here, not
+  requesting a change).
+
+  **Part 3 -- the user asked to discuss the other 3 scenarios (units
+  error, collinearity, out-of-bounds) IN FULL before any test-writing
+  began**, resulting in THREE separate, substantive outcomes per
+  scenario -- NOT a uniform "just write all 5 tests" conclusion:
+
+  1. **Units error**: the user asked directly, "how would you even know
+     the expected units of the other instrument?" -- a sharp, correct
+     challenge. Verified directly (read `config.py`) that the answer is:
+     the tool does NOT know any instrument's real units; it only checks
+     the recovered affine scale against a single GENERIC
+     `scale_range` plausibility bound (confirmed from the shipped example
+     config: `[0.001, 1000.0]`), the same for every instrument by
+     default. This is NOT a real units detector, just a coarse sanity
+     check that happens to also catch a gross (1000x) units error as one
+     possible cause among others. The user then asked whether
+     `resolve_instrument_config`'s existing per-instrument config-merging
+     (`defaults -> instruments[type] -> cli_overrides`) ALREADY lets an
+     operator set an instrument-specific, tight `scale_range` (rather
+     than one shared global range) -- verified directly by reading
+     `config.py` that YES, this already works today, with zero code
+     changes needed; `check_transform_sanity` already reads the fully-
+     resolved, per-instrument config. **Resolution: no new `units` field
+     or code change needed** -- this is purely a DOCUMENTATION/usage
+     gap (the shipped example config sets one generic `scale_range`
+     under `defaults` and never demonstrates narrowing it per-instrument)
+     needing a future config-example update, not a design change. No
+     dedicated 3.9 units-error test is planned, since
+     `check_transform_sanity`'s own existing unit tests in `test_qc.py`
+     already directly prove this generic mechanism works; an integration
+     test would only re-prove "the already-tested check still gets
+     called," not add new coverage of a units-specific mechanism (since
+     none exists to add coverage of).
+  2. **Collinearity**: the user said directly "I don't think we need a
+     separate test for [collinearity]... all the other fiducial tests
+     will catch that... why focus on this one way fiducials can differ?"
+     -- confirmed as correct: `check_geometry_degeneracy`'s OWN dedicated
+     unit tests (test_qc.py, built during item 3.4) already directly
+     prove it fires on collinear input and does not on the real
+     constellation, with no CLI-specific behavior to additionally prove.
+     **Resolution: no dedicated 3.9 collinearity integration test either**
+     -- same reasoning as the units case (re-testing an already-proven,
+     CLI-agnostic pure function adds no new coverage).
+  3. **Out-of-bounds target**: the user asked "what actually happens if
+     this occurs? Does it ask if the user wants to proceed, or exclude
+     the weird object?" Verified directly (read `qc.py`/`cli.py`) that
+     the CURRENT, as-shipped behavior is NOT that -- `check_bounds` is
+     unconditionally `severity="fail"`, with NO interactive prompt and NO
+     partial-exclusion path anywhere: a SINGLE out-of-bounds target fails
+     the ENTIRE run, full stop, no output file at all, regardless of how
+     many other targets in the same run are perfectly fine. Confirmed
+     this explicitly with the user before accepting it as either
+     "correct as-is" or "needs to change" -- the user explicitly REJECTED
+     the current all-or-nothing behavior as "way too strict."
+
+  **Part 4 -- a genuinely NEW design (not originally in the plan at all)
+  was worked out collaboratively, resolved into a precise, unambiguous
+  specification through several rounds of clarifying questions** (the
+  user twice corrected the agent's over-engineered or confusing framing
+  of its own clarifying questions -- "what the fuck are you asking me
+  here, I don't understand the details" -- a fair correction; the agent
+  then dropped an internal code-organization question that didn't
+  actually need user input, and re-asked the REMAINING real design
+  questions in concrete, example-driven terms):
+    - `check_bounds` changes from `severity="fail"` to `severity="warn"`
+      -- an out-of-bounds target is now a WARNING, never an automatic
+      block on its own.
+    - Its message/details are enriched to report, per out-of-bounds
+      target: its name, how far outside the boundary it is (in LMD
+      units), and the overall percentage of all targets affected -- not
+      just a bare name list as before.
+    - A NEW function, `resolve_out_of_bounds_targets(transformed_targets,
+      bounds_check_result, prompt_fn) -> list[Point]` (core.py), mirrors
+      the EXISTING `resolve_fiducial_correspondence` interactive-prompt
+      pattern (not a novel mechanism) with TWO sequential prompts, which
+      the user explicitly confirmed are NOT redundant (three genuinely
+      distinct outcomes, not two overlapping questions): (1) "N
+      out-of-bounds target(s) found (X% of all targets): [details].
+      Proceed? [y/N]" -- declining HARD-FAILS the run immediately (no
+      output, no exception to this -- consistent with the project's
+      "fail hard, fail fast, no `--force`-equivalent anywhere" principle
+      already established for the correspondence and measured-vs-
+      intended gates); (2) only if the operator proceeds: "Include these
+      out-of-bounds target(s) in the output? [y/N]" -- **default is N
+      (exclude)**, per explicit user direction. Excluded targets are
+      OMITTED from the final output file ENTIRELY, as if they had never
+      existed in the input (not flagged/marked in the output in any way)
+      -- also explicit user direction, confirmed directly (not assumed)
+      after the agent asked.
+    - This new step runs in `run_registration` (cli.py) immediately after
+      `check_bounds`, BEFORE `run_qc_checks`/the Section 3.7 plots/the
+      Section 3.8 report are generated -- so every downstream artifact
+      (report, plots, final output file) reflects the operator's actual,
+      final confirmed target set, not the pre-filter one.
+
+  **Per explicit user direction ("why don't you update the plan
+  documentation first... in case implementation stalls or freezes
+  unintentionally midway, we'll know what we were trying to do"), the
+  plan document was updated BEFORE any code was written** -- Section 3.5
+  rewritten with the full "SECOND design correction" narrative and
+  revised acceptance criteria; Section 3.6 given a new NOTE explaining
+  `check_bounds`'s severity change and its "transparency entry, no longer
+  contributes to `overall_passed`" role; Section 2.7 given a new
+  paragraph describing the new `resolve_out_of_bounds_targets` orchestration
+  step as a third interactive hard-gate, alongside the existing
+  correspondence-resolution (1.5) and measured-vs-intended (2.6) gates.
+
+  **No code has been written yet for this design** -- `check_bounds`'s
+  severity, `resolve_out_of_bounds_targets`, and the `run_registration`
+  wiring are all still TODO as of this entry; this is a pure, confirmed
+  design specification ready for TDD implementation next. The 3.9
+  integration tests themselves (wrong-fiducial-count and ambiguous-
+  correspondence, confirmed scoped to JUST these two per explicit user
+  direction: "let's focus on just the two early gate failures right now,
+  then we'll discuss the others") are ALSO still not yet written -- this
+  entire entry is pure discussion/design, consistent with the user's
+  explicit instruction to talk before writing any test or implementation
+  code.
+
+  **NEXT**: implement the revised `check_bounds` (severity + enriched
+  details) and the new `resolve_out_of_bounds_targets` function (TDD,
+  core.py first), wire it into `run_registration` (cli.py), then return
+  to the two originally-scoped 3.9 integration tests (wrong fiducial
+  count, ambiguous correspondence) through the real CLI entry point.
