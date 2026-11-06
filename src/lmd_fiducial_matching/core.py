@@ -392,6 +392,92 @@ def resolve_fiducial_correspondence(
     )
 
 
+def resolve_out_of_bounds_targets(
+    transformed_targets: list[Point],
+    bounds_check_details: dict,
+    prompt_fn=None,
+) -> list[Point]:
+    """Interactively resolve what to do about out-of-bounds targets flagged
+    by `check_bounds` (plan Section 3.5's second design correction -- see
+    PROGRESS.md for the full discussion that produced this design).
+
+    This is a NEW function (item 3.9), mirroring `resolve_fiducial_correspondence`'s
+    (1.5) existing interactive-prompt pattern. It deliberately takes
+    `bounds_check_details` as a plain `dict` (i.e. `check_bounds`'s own
+    `CheckResult.details`, NOT the full `CheckResult` object) to avoid a
+    circular import: this module (`core.py`) is this project's lower
+    dependency layer and must never import from `qc.py`, which already
+    imports from `core.py`.
+
+    `bounds_check_details` must contain `out_of_bounds_names` (list[str]),
+    `out_of_bounds_distances` (dict[str, float]), and
+    `out_of_bounds_percentage` (float) -- exactly the shape `check_bounds`
+    produces.
+
+    Flow (per explicit user direction -- three genuinely distinct
+    outcomes, not two overlapping questions):
+      1. If `out_of_bounds_names` is empty, returns `transformed_targets`
+         UNCHANGED -- no prompt is ever invoked in this case.
+      2. Otherwise, prompts the operator with a summary (count, percentage
+         of all targets, and each flagged target's name + distance
+         outside the boundary): "Proceed?" -- declining HARD-FAILS
+         (raises RuntimeError) immediately; this confirmation is never
+         skippable (no `--force`-equivalent exists anywhere in this tool,
+         consistent with the project's "fail hard, fail fast" principle).
+      3. If the operator proceeds, a SECOND, separate prompt asks whether
+         to INCLUDE the out-of-bounds targets in the output or EXCLUDE
+         them. **Default is EXCLUDE** (per explicit user direction) --
+         only an explicit "yes"/true answer includes them. Excluded
+         targets are OMITTED from the returned list entirely, as if they
+         had never been in the input (not flagged/marked in any way).
+
+    `prompt_fn` is REQUIRED whenever a prompt is actually needed (raises
+    ValueError immediately if None in that case) -- never silently guess,
+    since this decision has real, irreversible consequences for which
+    targets end up in the final LMD output file.
+    """
+    out_of_bounds_names = bounds_check_details.get("out_of_bounds_names", [])
+    if not out_of_bounds_names:
+        return transformed_targets
+
+    if prompt_fn is None:
+        raise ValueError(
+            "resolve_out_of_bounds_targets needs to ask the operator about "
+            f"{len(out_of_bounds_names)} out-of-bounds target(s), but no "
+            "prompt_fn was provided. This tool is only ever run "
+            "interactively -- pass a prompt_fn callable (message: str) -> "
+            "bool that asks a real human for a y/n answer."
+        )
+
+    distances = bounds_check_details.get("out_of_bounds_distances", {})
+    percentage = bounds_check_details.get("out_of_bounds_percentage", 0.0)
+    detail_lines = ", ".join(
+        f"{name} ({distances.get(name, float('nan')):.4g} units outside)"
+        for name in out_of_bounds_names
+    )
+    summary = (
+        f"{len(out_of_bounds_names)} out-of-bounds target(s) "
+        f"({percentage:.4g}% of all targets) found: {detail_lines}."
+    )
+
+    proceed = prompt_fn(f"{summary} Proceed? [y/N]")
+    if not proceed:
+        raise RuntimeError(
+            f"Operator declined to proceed past {len(out_of_bounds_names)} "
+            f"out-of-bounds target(s). Aborting. ({summary})"
+        )
+
+    include = prompt_fn(
+        "Include these out-of-bounds target(s) in the output? "
+        "[y/N, default: exclude]"
+    )
+    if include:
+        return transformed_targets
+
+    out_of_bounds_set = set(out_of_bounds_names)
+    return [t for t in transformed_targets if t.name not in out_of_bounds_set]
+
+
 # ---------------------------------------------------------------------------
 # 1.6 Affine fit & residuals
 # ---------------------------------------------------------------------------

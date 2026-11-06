@@ -31,6 +31,7 @@ from lmd_fiducial_matching.core import (
     RigidCorrespondenceResult,
     compare_measured_vs_intended,
     ComparisonResult,
+    resolve_out_of_bounds_targets,
 )
 
 # ---------------------------------------------------------------------------
@@ -1534,4 +1535,121 @@ def test_compare_measured_vs_intended_missing_fiducial_rescue_declined_raises():
             margin_fraction=0.5,
             rigid_residual_threshold=1.0,
             prompt_fn=_prompt_confirm_no,
+        )
+
+
+# ---------------------------------------------------------------------------
+# resolve_out_of_bounds_targets (NEW, item 3.9 / Section 3.5's second
+# design correction -- see plan Section 4.4 item 3.5 and PROGRESS.md for
+# the full design discussion). Mirrors resolve_fiducial_correspondence's
+# (1.5) existing interactive-prompt pattern. Takes `bounds_check_details`
+# as a plain dict (check_bounds's own CheckResult.details, NOT the full
+# CheckResult object) to avoid a circular import: core.py is this
+# project's lower dependency layer and must never import from qc.py.
+# ---------------------------------------------------------------------------
+
+_TARGET_A = Point(name="ROI_A", x=1.0, y=1.0, is_fiducial=False)
+_TARGET_B = Point(name="ROI_B", x=2.0, y=2.0, is_fiducial=False)
+_TARGET_BAD = Point(name="ROI_BAD", x=1000.0, y=1000.0, is_fiducial=False)
+
+
+def _no_out_of_bounds_details() -> dict:
+    return {
+        "out_of_bounds_names": [],
+        "out_of_bounds_distances": {},
+        "out_of_bounds_percentage": 0.0,
+    }
+
+
+def _one_out_of_bounds_details() -> dict:
+    return {
+        "out_of_bounds_names": ["ROI_BAD"],
+        "out_of_bounds_distances": {"ROI_BAD": 1234.5},
+        "out_of_bounds_percentage": 33.333,
+    }
+
+
+def test_resolve_out_of_bounds_targets_skips_prompt_when_none_out_of_bounds():
+    prompt_calls = []
+
+    def _prompt_fn(message):
+        prompt_calls.append(message)
+        return True
+
+    targets = [_TARGET_A, _TARGET_B]
+    result = resolve_out_of_bounds_targets(
+        targets, _no_out_of_bounds_details(), prompt_fn=_prompt_fn
+    )
+
+    assert result == targets
+    assert prompt_calls == []  # no prompt invoked at all
+
+
+def test_resolve_out_of_bounds_targets_decline_first_prompt_raises():
+    def _decline_everything(message):
+        return False
+
+    targets = [_TARGET_A, _TARGET_B, _TARGET_BAD]
+    with pytest.raises(RuntimeError, match="[Oo]ut.of.bounds|proceed"):
+        resolve_out_of_bounds_targets(
+            targets, _one_out_of_bounds_details(), prompt_fn=_decline_everything
+        )
+
+
+def test_resolve_out_of_bounds_targets_confirm_and_include_keeps_all():
+    prompt_answers = iter([True, True])  # proceed=yes, include=yes
+
+    def _prompt_fn(message):
+        return next(prompt_answers)
+
+    targets = [_TARGET_A, _TARGET_B, _TARGET_BAD]
+    result = resolve_out_of_bounds_targets(
+        targets, _one_out_of_bounds_details(), prompt_fn=_prompt_fn
+    )
+
+    assert result == targets  # all 3 targets kept, including ROI_BAD
+
+
+def test_resolve_out_of_bounds_targets_confirm_and_exclude_removes_only_flagged():
+    prompt_answers = iter([True, False])  # proceed=yes, include=no (exclude)
+
+    def _prompt_fn(message):
+        return next(prompt_answers)
+
+    targets = [_TARGET_A, _TARGET_B, _TARGET_BAD]
+    result = resolve_out_of_bounds_targets(
+        targets, _one_out_of_bounds_details(), prompt_fn=_prompt_fn
+    )
+
+    assert result == [_TARGET_A, _TARGET_B]  # ROI_BAD removed, by name
+    assert all(p.name != "ROI_BAD" for p in result)
+
+
+def test_resolve_out_of_bounds_targets_second_prompt_default_is_exclude():
+    """Per explicit user direction: the default for the SECOND prompt
+    (include vs. exclude) is EXCLUDE -- confirmed here via a prompt_fn
+    that simulates a bare-Enter/empty-string non-answer, which must be
+    interpreted as "no" (exclude), not "yes" (include).
+    """
+    call_count = [0]
+
+    def _prompt_fn(message):
+        call_count[0] += 1
+        if call_count[0] == 1:
+            return True  # proceed = yes
+        return False  # simulates the default (non-"y") answer for prompt 2
+
+    targets = [_TARGET_A, _TARGET_B, _TARGET_BAD]
+    result = resolve_out_of_bounds_targets(
+        targets, _one_out_of_bounds_details(), prompt_fn=_prompt_fn
+    )
+
+    assert result == [_TARGET_A, _TARGET_B]
+
+
+def test_resolve_out_of_bounds_targets_requires_prompt_fn_when_needed():
+    targets = [_TARGET_A, _TARGET_BAD]
+    with pytest.raises(ValueError, match="prompt_fn"):
+        resolve_out_of_bounds_targets(
+            targets, _one_out_of_bounds_details(), prompt_fn=None
         )

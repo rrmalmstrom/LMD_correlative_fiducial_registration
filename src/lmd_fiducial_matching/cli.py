@@ -39,6 +39,7 @@ from lmd_fiducial_matching.core import (
     leave_one_out_cv,
     make_point_set,
     resolve_fiducial_correspondence,
+    resolve_out_of_bounds_targets,
     split_fiducials_and_targets,
 )
 from lmd_fiducial_matching.parsers import (
@@ -55,6 +56,7 @@ from lmd_fiducial_matching.plotting import (
 from lmd_fiducial_matching.qc import (
     CheckResult,
     QCResult,
+    check_bounds,
     check_loo_cv,
     check_residuals,
     find_residual_outlier,
@@ -215,28 +217,40 @@ def run_registration(
          actual instrument-to-LMD registration transform.
       10. apply_transform(transform, targets/resolved_candidates) --
           transformed target and fiducial coordinates in the LMD frame.
-      11. run_qc_checks(...) (plan Section 3.6) -- runs ALL Phase 3
+      11. check_bounds(...) (plan Section 3.5, REVISED by item 3.9 to
+          severity="warn") + resolve_out_of_bounds_targets(...) (NEW,
+          core.py) -- a THIRD interactive hard-gate, alongside
+          correspondence-resolution (step 6) and measured-vs-intended
+          (step 8): if any transformed target falls outside the fitted
+          fiducial constellation's expanded hull, the operator is
+          prompted to proceed or abort, then (if proceeding) to include
+          or exclude those specific targets (default: exclude) from
+          everything downstream. Declining the first prompt raises
+          RuntimeError immediately -- no plots/report/output file are
+          produced in that case, since this runs before any of them are
+          generated.
+      12. run_qc_checks(...) (plan Section 3.6) -- runs ALL Phase 3
           checks (3.1-3.5) and surfaces the Phase 1 correspondence
           warnings + Section 2.6 measured-vs-intended result.
-      12. plot_fiducial_constellation / plot_residuals_vs_target_radius /
+      13. plot_fiducial_constellation / plot_residuals_vs_target_radius /
           plot_targets_overview (plan Section 3.7) -- all THREE plots are
           ALWAYS generated (pass or fail), saved alongside output_path.
-      13. generate_qc_report(...) (plan Section 3.8) -- the Markdown QC
+      14. generate_qc_report(...) (plan Section 3.8) -- the Markdown QC
           report is ALWAYS written (pass or fail) and also printed to the
           terminal -- its whole purpose is explaining the run's outcome,
           including WHY it failed if it did.
-      14. If `qc_result.overall_passed` is False, this function raises
+      15. If `qc_result.overall_passed` is False, this function raises
           RuntimeError IMMEDIATELY -- the final LMD output file is NEVER
-          written in that case (though the plots/report from steps 12-13
+          written in that case (though the plots/report from steps 13-14
           already were). There is no override of any kind (no
           `--force`-equivalent flag exists anywhere in this tool),
           consistent with the project's "fail hard, fail fast" design
           principle.
-      15. extract_row_metadata(lmd_fiducials_path) +
+      16. extract_row_metadata(lmd_fiducials_path) +
           build_target_metadata_rows(...) -- real per-row metadata for
           the writer (Section 2.5).
-      16. write_palmrobo(...) -- the final LMD-importable output file.
-          Only ever reached if step 14's QC gate passed.
+      17. write_palmrobo(...) -- the final LMD-importable output file.
+          Only ever reached if step 15's QC gate passed.
     """
     config = load_config(config_path)
     resolved_config = resolve_instrument_config(config, instrument_type)
@@ -272,6 +286,27 @@ def run_registration(
     transformed_fiducials = apply_transform(transform, resolved.resolved_candidates)
     per_point_residuals, rms = compute_residuals(
         transform, resolved.resolved_candidates, lmd_fiducials
+    )
+
+    # Out-of-bounds-target resolution (plan Section 3.5's second design
+    # correction, item 3.9) -- runs BEFORE run_qc_checks/plots/report, so
+    # every downstream artifact reflects the operator's final, possibly-
+    # filtered target set. check_bounds is now severity="warn" (it never
+    # blocks the run on its own); the actual proceed/exclude decision is
+    # made here, interactively, via resolve_out_of_bounds_targets. A
+    # decline at the first prompt hard-fails immediately (RuntimeError,
+    # propagated from resolve_out_of_bounds_targets) -- no output file,
+    # report, or plots are produced in that case, since it happens before
+    # any of those are generated.
+    bounds_check_result = check_bounds(
+        transformed_targets,
+        lmd_fiducials,
+        resolved_config["bounds_expansion_factor"],
+    )
+    transformed_targets = resolve_out_of_bounds_targets(
+        transformed_targets,
+        bounds_check_result.details,
+        prompt_fn=prompt_fn,
     )
 
     qc_result = run_qc_checks(

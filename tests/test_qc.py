@@ -708,7 +708,14 @@ def test_check_bounds_uses_actual_fitted_fiducial_positions_not_a_fixed_box():
     assert result_small.passed is False
 
 
-def test_check_bounds_severity_is_always_fail_category():
+def test_check_bounds_severity_is_always_warn_category():
+    """REVISED (item 3.9 / Section 3.5's second design correction, see
+    PROGRESS.md): check_bounds is now ALWAYS severity="warn" -- a single
+    out-of-bounds target must no longer unconditionally fail the whole
+    run on its own; the actual proceed/exclude decision is now handled
+    interactively by resolve_out_of_bounds_targets (core.py), upstream of
+    this check in the real CLI orchestration.
+    """
     passing = check_bounds(
         [Point(name="T", x=5.0, y=5.0, is_fiducial=False)],
         _SQUARE_FIDUCIALS,
@@ -719,8 +726,34 @@ def test_check_bounds_severity_is_always_fail_category():
         _SQUARE_FIDUCIALS,
         expansion_factor=1.25,
     )
-    assert passing.severity == "fail"
-    assert failing.severity == "fail"
+    assert passing.severity == "warn"
+    assert failing.severity == "warn"
+
+
+def test_check_bounds_details_include_distance_outside_and_percentage():
+    """REVISED (item 3.9): for every out-of-bounds target, `details` must
+    carry its distance outside the expanded boundary (LMD units) and the
+    overall percentage of all targets affected -- not just a bare name
+    list, so the warning is actionable (plan Section 3.5's second design
+    correction).
+    """
+    targets = [
+        Point(name="T_good", x=5.0, y=5.0, is_fiducial=False),
+        Point(name="T_bad", x=-2.0, y=-2.0, is_fiducial=False),
+        Point(name="T_also_bad", x=-3.0, y=-3.0, is_fiducial=False),
+    ]
+    result = check_bounds(targets, _SQUARE_FIDUCIALS, expansion_factor=1.25)
+
+    assert result.passed is False
+    distances = result.details["out_of_bounds_distances"]
+    assert set(distances.keys()) == {"T_bad", "T_also_bad"}
+    assert all(d > 0 for d in distances.values())
+    # T_also_bad is further outside than T_bad -- confirms real per-target
+    # distances, not a placeholder/shared value.
+    assert distances["T_also_bad"] > distances["T_bad"]
+    assert result.details["out_of_bounds_percentage"] == pytest.approx(
+        2 / 3 * 100, abs=0.01
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -899,6 +932,37 @@ def test_run_qc_checks_blocks_overall_on_any_failing_check():
         measured_vs_intended_result=_clean_comparison_result(),
     )
     assert result.overall_passed is False
+
+
+def test_run_qc_checks_out_of_bounds_target_alone_does_not_block_overall():
+    """REVISED (item 3.9 / Section 3.5's second design correction):
+    check_bounds is now severity="warn" -- a target far outside the
+    fiducial constellation's expanded hull must NOT, by itself, set
+    overall_passed=False (the actual proceed/exclude decision for
+    out-of-bounds targets is handled upstream, interactively, by
+    resolve_out_of_bounds_targets -- by the time run_qc_checks runs here,
+    an out-of-bounds problem has either already been hard-failed or
+    already been resolved/filtered).
+    """
+    transform = fit_affine_transform(_INTENDED, _INTENDED)
+    wildly_out_of_bounds_target = [
+        Point(name="ROI_far_away", x=1_000_000.0, y=1_000_000.0, is_fiducial=False)
+    ]
+    result = run_qc_checks(
+        resolved_candidates=_INTENDED,
+        lmd_fiducials=_INTENDED,
+        transform=transform,
+        transformed_targets=wildly_out_of_bounds_target,
+        target_radius=50,
+        resolved_config=_FULL_CONFIG,
+        correspondence_warnings=[],
+        measured_vs_intended_result=_clean_comparison_result(),
+    )
+    bounds_checks = [c for c in result.checks if "hull" in c.message.lower()]
+    assert len(bounds_checks) == 1
+    assert bounds_checks[0].passed is False
+    assert bounds_checks[0].severity == "warn"
+    assert result.overall_passed is True
 
 
 def test_run_qc_checks_includes_all_expected_check_categories():

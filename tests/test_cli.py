@@ -223,6 +223,103 @@ def test_run_registration_end_to_end_produces_valid_output(tmp_path):
         assert point.y == pytest.approx(expected_xy[1], abs=0.5)
 
 
+# ---------------------------------------------------------------------------
+# 3.9 / Section 3.5's second design correction -- check_bounds warn-and-ask
+# flow, confirmed end-to-end through the real run_registration entry point.
+# ---------------------------------------------------------------------------
+
+
+def test_run_registration_out_of_bounds_exclude_flow_omits_only_bad_target(tmp_path):
+    """A target FAR outside the fiducial constellation triggers the new
+    interactive warn-and-ask flow (Section 3.5's second design
+    correction): the operator is prompted to proceed, then to
+    include/exclude the flagged target(s). Confirms the EXCLUDE path
+    (operator answers proceed=yes, include=no) produces a normal,
+    successful output file that OMITS only the out-of-bounds target --
+    the other, well-behaved target is written normally.
+    """
+    lmd_fiducials_path = FIXTURES_DIR / "palmrobo_matching_generic_instrument.txt"
+    intended_fiducials_path = tmp_path / "intended.txt"
+    intended_fiducials_path.write_text(lmd_fiducials_path.read_text())
+
+    instrument_path = tmp_path / "instrument.csv"
+    instrument_path.write_text(
+        "name,x,y\n"
+        "FID0,10.0,20.0\nFID1,15.0,25.0\nFID2,12.0,30.0\nFID3,8.0,22.0\nFID4,11.5,24.0\n"
+        "ROI_good,11,24\n"
+        "ROI_far_away,1000000,1000000\n"
+    )
+    config_path = _write_config(tmp_path)
+    output_path = tmp_path / "output.txt"
+
+    prompt_log = []
+
+    def _prompt_fn(message):
+        prompt_log.append(message)
+        if "Proceed?" in message:
+            return True
+        if "Include" in message:
+            return False  # exclude
+        return True  # any other prompt (e.g. correspondence) -- confirm
+
+    run_registration(
+        lmd_fiducials_path=lmd_fiducials_path,
+        instrument_path=instrument_path,
+        instrument_type="generic_csv",
+        intended_fiducials_path=intended_fiducials_path,
+        config_path=config_path,
+        output_path=output_path,
+        target_radius=15,
+        prompt_fn=_prompt_fn,
+    )
+
+    assert len(prompt_log) == 2  # the two out-of-bounds prompts fired
+    assert output_path.exists()
+    output_points = parse_palmrobo(output_path)
+    output_names = {p.name for p in output_points}
+    assert "ROI_good" in output_names
+    assert "ROI_far_away" not in output_names
+
+
+def test_run_registration_out_of_bounds_decline_raises_no_output(tmp_path):
+    """Declining the FIRST out-of-bounds prompt ("Proceed?") hard-fails
+    the run immediately -- no output file, report, or plots are produced,
+    since this happens before any of those are generated.
+    """
+    lmd_fiducials_path = FIXTURES_DIR / "palmrobo_matching_generic_instrument.txt"
+    intended_fiducials_path = tmp_path / "intended.txt"
+    intended_fiducials_path.write_text(lmd_fiducials_path.read_text())
+
+    instrument_path = tmp_path / "instrument.csv"
+    instrument_path.write_text(
+        "name,x,y\n"
+        "FID0,10.0,20.0\nFID1,15.0,25.0\nFID2,12.0,30.0\nFID3,8.0,22.0\nFID4,11.5,24.0\n"
+        "ROI_far_away,1000000,1000000\n"
+    )
+    config_path = _write_config(tmp_path)
+    output_path = tmp_path / "output.txt"
+
+    def _prompt_fn(message):
+        if "Proceed?" in message:
+            return False  # decline
+        return True
+
+    with pytest.raises(RuntimeError, match="[Oo]ut.of.bounds|declined|proceed"):
+        run_registration(
+            lmd_fiducials_path=lmd_fiducials_path,
+            instrument_path=instrument_path,
+            instrument_type="generic_csv",
+            intended_fiducials_path=intended_fiducials_path,
+            config_path=config_path,
+            output_path=output_path,
+            target_radius=15,
+            prompt_fn=_prompt_fn,
+        )
+
+    assert not output_path.exists()
+    assert not (tmp_path / "output_qc_report.md").exists()
+
+
 def test_run_registration_raises_immediately_on_duplicate_target_name(tmp_path):
     """A duplicated (or empty/whitespace-only) name in the instrument file
     must cause an immediate, clear hard failure BEFORE any fitting/

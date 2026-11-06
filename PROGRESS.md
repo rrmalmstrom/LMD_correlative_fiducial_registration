@@ -999,17 +999,16 @@ of the above. NEXT: Phase 2, starting with item 2.1 (YAML config module))
       expanded boundary could be verified by exact arithmetic. Full
       suite: 192/192 passing; `black .` reformatted qc.py only (not
       test_qc.py this time), re-verified green.
-      **[ ] REVISED again, 2026-11-06, during item 3.9's kickoff
-      discussion (design finalized, NOT YET IMPLEMENTED as of this
-      checklist entry -- see the dated 2026-11-06 Notes entry below for
-      the full discussion)**: `check_bounds` changes from
-      `severity="fail"` to `severity="warn"` (a single out-of-bounds
-      target must no longer unconditionally fail the whole run), its
-      `details` gain per-target distance-outside-boundary and percent-
-      of-total, and a NEW `resolve_out_of_bounds_targets` function
-      (core.py) adds a two-prompt interactive warn-and-ask flow (proceed?
-      -> include-or-exclude?, default exclude) wired into
-      `run_registration` before QC/plots/report.
+      **[x] REVISED again, 2026-11-06, during item 3.9's kickoff
+      discussion, and IMPLEMENTED the same session (see the dated
+      2026-11-06 Notes entries below for the full discussion)**:
+      `check_bounds` changed from `severity="fail"` to `severity="warn"`
+      (a single out-of-bounds target no longer unconditionally fails the
+      whole run), its `details` gained per-target distance-outside-
+      boundary and percent-of-total, and a NEW `resolve_out_of_bounds_targets`
+      function (core.py) adds a two-prompt interactive warn-and-ask flow
+      (proceed? -> include-or-exclude?, default exclude) wired into
+      `run_registration` before QC/plots/report. Full suite: 232/232.
 - [x] 3.6 QC aggregation & enforcement (DONE, 2026-10-30 -- see the dated
       Notes entry below for the full design discussion, including two
       real clarifications resolved via explicit user pushback before
@@ -3287,3 +3286,82 @@ of the above. NEXT: Phase 2, starting with item 2.1 (YAML config module))
   core.py first), wire it into `run_registration` (cli.py), then return
   to the two originally-scoped 3.9 integration tests (wrong fiducial
   count, ambiguous correspondence) through the real CLI entry point.
+- **2026-11-06 (continued) -- the `check_bounds` warn-and-ask revision
+  designed above was fully IMPLEMENTED (TDD), followed by the two
+  originally-scoped 3.9 integration tests. Full suite: 232/232 passing;
+  `black .` reports no changes needed.**
+
+  **`check_bounds` (qc.py) revised**: `severity` changed from `"fail"` to
+  `"warn"` (unconditionally, regardless of outcome). `details` gained two
+  new keys: `out_of_bounds_distances` (`dict[name, float]`, the Euclidean
+  distance from each out-of-bounds target to the nearest point on the
+  EXPANDED hull boundary -- computed via a new private helper,
+  `_distance_to_hull`, using the standard point-to-line-segment distance
+  formula across every hull edge and taking the minimum) and
+  `out_of_bounds_percentage` (what fraction of ALL targets are affected).
+  2 new tests (severity-is-always-warn, details-include-distance-and-
+  percentage, the latter using 3 targets -- 2 bad at different distances
+  -- to confirm per-target distances are genuinely DIFFERENT real
+  numbers, not a placeholder/shared value).
+
+  **`resolve_out_of_bounds_targets` (core.py, NEW) implemented**: takes
+  `transformed_targets: list[Point]`, `bounds_check_details: dict` (a
+  PLAIN DICT -- `check_bounds`'s own `CheckResult.details` -- deliberately
+  NOT the full `CheckResult` object, to avoid a circular import: core.py
+  is this project's lower dependency layer and must never import from
+  qc.py, which already imports from core.py), and `prompt_fn`. Mirrors
+  `resolve_fiducial_correspondence`'s (1.5) existing interactive-prompt
+  pattern exactly. 6 new tests in test_core.py: no-out-of-bounds-skips-
+  prompt-entirely (prompt_fn never called), decline-first-prompt-raises,
+  confirm-and-include-keeps-all, confirm-and-exclude-removes-only-
+  flagged (confirmed by NAME, not just count), default-is-exclude
+  (simulates a non-"y" second answer, confirms exclusion), and
+  requires-prompt_fn-when-needed (raises ValueError if prompt_fn is None
+  and a real decision is actually needed).
+
+  **`run_registration` (cli.py) wired**: a new step calls `check_bounds`
+  then immediately `resolve_out_of_bounds_targets` on `transformed_targets`,
+  positioned BEFORE `run_qc_checks`/the three Section 3.7 plots/the
+  Section 3.8 report -- confirmed deliberately, not incidentally, so
+  every downstream artifact (report, plots, final output file) reflects
+  the operator's actual, final confirmed target set. The function's own
+  docstring step-numbering was updated (now 17 steps, previously 16) to
+  document this as a THIRD interactive hard-gate alongside the existing
+  correspondence-resolution and measured-vs-intended gates. 2 new
+  end-to-end tests in test_cli.py, using the real
+  `palmrobo_matching_generic_instrument.txt` fixture's own real fiducial
+  coordinates (an earlier draft of these tests accidentally used
+  mismatched placeholder coordinates not matching that fixture's real
+  values -- caught and fixed before committing, by directly re-reading
+  the fixture file rather than assuming its contents):
+  `test_run_registration_out_of_bounds_exclude_flow_omits_only_bad_target`
+  (one good + one wildly-out-of-bounds target; confirms the EXCLUDE path
+  produces a normal, successful output file containing only the good
+  target) and `test_run_registration_out_of_bounds_decline_raises_no_output`
+  (confirms declining the first prompt hard-fails immediately, with NO
+  output file AND no QC report produced, since this gate runs before
+  either is generated).
+
+  **Process note**: one `apply_diff` mistake during this session
+  (editing the second new cli.py test) accidentally duplicated several
+  lines, producing a syntactically broken file (an `if` statement with no
+  indented body, immediately followed by duplicated setup code) --
+  caught immediately by re-reading the file's actual current content
+  (not assuming the edit succeeded as intended) before attempting to run
+  any tests, and fixed with a clean, complete replacement of the broken
+  block. This is consistent with this project's established practice of
+  verifying file state directly after any edit that doesn't look
+  obviously correct, rather than proceeding on faith.
+
+  **Remaining for item 3.9**: the two ORIGINALLY-scoped integration tests
+  (wrong fiducial count via `split_fiducials_and_targets`, ambiguous
+  correspondence via `resolve_fiducial_correspondence`) -- both early
+  hard-gate scenarios, confirmed via direct user discussion (see the
+  entry above) to be the ONLY two scenarios still needing dedicated 3.9
+  integration-test coverage; the units-error and collinearity scenarios
+  were explicitly ruled out as redundant with already-existing unit
+  tests, and the out-of-bounds scenario is now covered by the two new
+  tests described above (arguably MORE thoroughly than the plan's
+  original single-scenario description, since the design itself changed
+  substantially during this session's discussion). These two remaining
+  tests are NOT yet written as of this entry.

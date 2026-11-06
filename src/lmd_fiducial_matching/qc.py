@@ -692,17 +692,19 @@ def check_bounds(
 ) -> CheckResult:
     """Flag any transformed target falling outside the fitted LMD
     fiducial positions' own convex hull, expanded by `expansion_factor`
-    (plan Section 3.5, REDESIGNED -- relative to the fitted fiducials
-    themselves, not a fixed absolute LMD-stage box; see the plan's own
-    design-correction note and the 2026-10-20 PROGRESS.md entry for the
-    full history of why).
+    (plan Section 3.5, REDESIGNED twice -- relative to the fitted
+    fiducials themselves, not a fixed absolute LMD-stage box; THEN
+    revised again during item 3.9's integration-test discussion to a
+    warn-and-ask interactive flow instead of an automatic hard fail --
+    see the plan's own design-correction notes and PROGRESS.md for the
+    full history of both revisions).
 
     **Design note on signature**: takes `expansion_factor` as a plain
     value, not a full `config` dict -- this mirrors `check_loo_cv`'s
     (3.2) `target_radius`/`tolerance_fraction` pattern (direct values,
     not a config dict), since `expansion_factor` is the only setting this
-    check needs; the caller (e.g. the future `run_qc_checks`, 3.6) is
-    responsible for extracting it from the resolved config.
+    check needs; the caller (e.g. `run_qc_checks`, 3.6) is responsible
+    for extracting it from the resolved config.
 
     Computes the convex hull of `lmd_fiducials`' positions (the fiducials
     do not form a perfect rectangle, so a bounding box is not assumed),
@@ -718,33 +720,63 @@ def check_bounds(
     the expanded hull (a standard, robust technique: a point is inside a
     convex region iff `Delaunay(hull_points).find_simplex(point) >= 0`).
 
-    `severity` is always "fail" -- a target landing meaningfully outside
-    the expected physical footprint of the slide's fiducial constellation
-    is a serious, blocking problem (plan Section 3.6), regardless of the
-    current `passed` value.
+    **SECOND design correction (item 3.9, raised directly by the user):**
+    `severity` is now ALWAYS "warn" -- a single out-of-bounds target must
+    no longer unconditionally fail the ENTIRE run on its own (the
+    original "fail" severity was found, via direct user pushback, to be
+    "way too strict": one stray target shouldn't force abandoning an
+    otherwise-good fit covering potentially many other good targets). The
+    actual proceed/exclude decision is now made interactively by
+    `resolve_out_of_bounds_targets` (core.py), called BEFORE this
+    function in the real CLI orchestration -- by the time `run_qc_checks`
+    calls this function, any real problem has already been resolved
+    (hard-failed or filtered), so this check's result here is a
+    transparency/FYI entry, same pattern as the correspondence-warnings
+    and measured-vs-intended entries (Section 3.6).
+
+    `details` now additionally carries, for every out-of-bounds target,
+    its Euclidean distance outside the expanded hull boundary (LMD
+    units, via the nearest point on the expanded hull) under
+    `out_of_bounds_distances` (a `dict[name, float]`), and the overall
+    percentage of all targets affected under `out_of_bounds_percentage`
+    -- so the warning is actionable (how far off, how many), not just a
+    bare name list.
     """
     fiducial_xy = np.array([[p.x, p.y] for p in lmd_fiducials], dtype=float)
     hull = ConvexHull(fiducial_xy)
     hull_points = fiducial_xy[hull.vertices]
     expanded_hull_points = _expand_hull_vertices(hull_points, expansion_factor)
     hull_test = Delaunay(expanded_hull_points)
+    expanded_hull = ConvexHull(expanded_hull_points)
 
     out_of_bounds_names = []
+    out_of_bounds_distances: dict[str, float] = {}
     for target in transformed_targets:
         point = np.array([target.x, target.y])
         if hull_test.find_simplex(point) < 0:
             out_of_bounds_names.append(target.name)
+            out_of_bounds_distances[target.name] = _distance_to_hull(
+                point, expanded_hull_points, expanded_hull
+            )
+
+    out_of_bounds_percentage = (
+        100.0 * len(out_of_bounds_names) / len(transformed_targets)
+        if transformed_targets
+        else 0.0
+    )
 
     details = {
         "expansion_factor": expansion_factor,
         "out_of_bounds_names": out_of_bounds_names,
+        "out_of_bounds_distances": out_of_bounds_distances,
+        "out_of_bounds_percentage": out_of_bounds_percentage,
         "hull_vertex_count": len(hull_points),
     }
 
     if not out_of_bounds_names:
         return CheckResult(
             passed=True,
-            severity="fail",
+            severity="warn",
             message=(
                 f"All {len(transformed_targets)} target(s) fall within the "
                 f"fiducial constellation's convex hull, expanded by "
@@ -753,18 +785,52 @@ def check_bounds(
             details=details,
         )
 
+    distance_summary = ", ".join(
+        f"{name} ({out_of_bounds_distances[name]:.4g} units outside)"
+        for name in out_of_bounds_names
+    )
     return CheckResult(
         passed=False,
-        severity="fail",
+        severity="warn",
         message=(
-            f"{len(out_of_bounds_names)} target(s) fall OUTSIDE the "
-            f"fiducial constellation's convex hull (expanded by "
-            f"{expansion_factor:.4g}x): {', '.join(out_of_bounds_names)}. "
+            f"{len(out_of_bounds_names)} target(s) "
+            f"({out_of_bounds_percentage:.4g}% of all targets) fall OUTSIDE "
+            f"the fiducial constellation's convex hull (expanded by "
+            f"{expansion_factor:.4g}x): {distance_summary}. "
             "This may indicate a bad fit, a mislabeled/misplaced target, "
             "or a correspondence problem not caught by other checks."
         ),
         details=details,
     )
+
+
+def _distance_to_hull(
+    point: np.ndarray, hull_points: np.ndarray, hull: ConvexHull
+) -> float:
+    """Euclidean distance from `point` (already confirmed OUTSIDE the
+    convex region defined by `hull_points`/`hull`) to the nearest edge of
+    that convex hull -- used by `check_bounds` to report how far outside
+    the expanded boundary each out-of-bounds target actually is.
+
+    For each hull edge (a pair of consecutive hull vertices), computes the
+    shortest distance from `point` to the line SEGMENT between them (not
+    the infinite line), and returns the minimum across all edges -- the
+    standard point-to-polygon distance calculation.
+    """
+    n = len(hull_points)
+    min_distance = float("inf")
+    for simplex in hull.simplices:
+        a, b = hull_points[simplex[0]], hull_points[simplex[1]]
+        segment = b - a
+        segment_length_sq = np.dot(segment, segment)
+        if segment_length_sq == 0:
+            distance = float(np.linalg.norm(point - a))
+        else:
+            t = np.clip(np.dot(point - a, segment) / segment_length_sq, 0.0, 1.0)
+            closest = a + t * segment
+            distance = float(np.linalg.norm(point - closest))
+        min_distance = min(min_distance, distance)
+    return min_distance
 
 
 class QCResult(NamedTuple):
