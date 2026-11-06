@@ -3,14 +3,16 @@
 - main(): the primary `lmd-register` tool (Section 2.7) — parses the LMD
   fiducial file, the intended/etched fiducial file, and the instrument
   file, resolves correspondence, runs the required measured-vs-intended
-  redundancy check, fits the affine transform, and writes the LMD output
-  file. No QC gating yet (Phase 3 is not built) -- this entry point's
-  Section 2.7 acceptance criteria only require a working end-to-end
-  parse -> verify -> fit -> transform -> write pipeline.
-- preview_main(): the `lmd-preview-qc` early-checkpoint tool (Section 2.9)
-  — run while the sample is still on the non-LMD instrument, using the
-  intended/etched fiducial file as a stand-in reference. Produces no LMD
-  output file, only a QC report. NOT YET IMPLEMENTED (item 2.9).
+  redundancy check, fits the affine transform, runs the full Phase 3 QC
+  suite (run_qc_checks, Section 3.6), always generates the three Section
+  3.7 plots plus a Markdown QC report (Section 3.8), and -- only if QC
+  passes -- writes the LMD output file.
+- preview_main(): the `lmd-preview-qc` early-checkpoint tool (Section 2.9,
+  REVISED by item 3.8.1) — run while the sample is still on the non-LMD
+  instrument, using the intended/etched fiducial file as a stand-in
+  reference. Produces no LMD-importable output file, ever, but DOES write
+  a Markdown QC report plus plot PNGs to --output-dir, reusing the exact
+  same Section 3.1/3.2/3.7/3.8 functions the main entry point uses.
 
 This tool is only ever run interactively, by a human operator present at
 the terminal (see PROGRESS.md's "fail hard, fail fast, no overrides"
@@ -50,7 +52,14 @@ from lmd_fiducial_matching.plotting import (
     plot_residuals_vs_target_radius,
     plot_targets_overview,
 )
-from lmd_fiducial_matching.qc import find_residual_outlier, run_qc_checks
+from lmd_fiducial_matching.qc import (
+    CheckResult,
+    QCResult,
+    check_loo_cv,
+    check_residuals,
+    find_residual_outlier,
+    run_qc_checks,
+)
 from lmd_fiducial_matching.reporting import generate_qc_report
 from lmd_fiducial_matching.writer import write_palmrobo
 
@@ -386,7 +395,11 @@ def build_preview_arg_parser() -> argparse.ArgumentParser:
     exactly as in the main entry point. --config is required (no built-in
     default, same as main). --target-radius is optional, default 15, must
     be positive (same validation as main). No --output -- this entry
-    point produces no LMD file.
+    point produces no LMD-importable file, ever. --output-dir (ADDED for
+    item 3.8.1) is REQUIRED -- the Markdown QC report and plot PNGs this
+    entry point now produces (per Section 3.8.1's revision) need somewhere
+    to be written; consistent with this project's "no silent defaults"
+    convention, there is no default output directory.
     """
     parser = argparse.ArgumentParser(
         prog="lmd-preview-qc",
@@ -394,7 +407,7 @@ def build_preview_arg_parser() -> argparse.ArgumentParser:
             "Early preview QC checkpoint: run while the sample is still "
             "on the non-LMD instrument, before remounting on the LMD, "
             "using the intended/etched fiducial file as a stand-in "
-            "reference. Produces a QC report only -- no LMD output file."
+            "reference. Produces a QC report + plots (no LMD output file)."
         ),
     )
     parser.add_argument(
@@ -422,6 +435,17 @@ def build_preview_arg_parser() -> argparse.ArgumentParser:
         help="Path to the YAML QC threshold config file. Required -- no built-in default.",
     )
     parser.add_argument(
+        "--output-dir",
+        required=True,
+        help=(
+            "Directory to write the Markdown QC report (preview_qc_report.md) "
+            "and plot PNGs (preview_overview.png, preview_residuals.png, "
+            "preview_targets.png) to. Created if it does not already exist. "
+            "No LMD-importable output file is ever produced by this entry "
+            "point -- there is nothing to cut yet."
+        ),
+    )
+    parser.add_argument(
         "--target-radius",
         type=_positive_target_radius,
         default=15,
@@ -438,48 +462,70 @@ def run_preview_qc(
     instrument_type: str,
     intended_fiducials_path: str | Path,
     config_path: str | Path,
+    output_dir: str | Path,
     target_radius: float = 15,
     prompt_fn=_interactive_prompt,
 ) -> str:
     """Top-level orchestration for the `lmd-preview-qc` early-checkpoint
-    entry point (plan Section 2.9).
+    entry point (plan Section 2.9, REVISED by item 3.8.1 to use the same
+    Markdown/plot reporting as the main `lmd-register` entry point -- see
+    PROGRESS.md for the full discussion).
 
     Reuses the exact same Phase 1 core functions as `run_registration`
     (select_parser, make_point_set, determine_fiducial_count,
     split_fiducials_and_targets, resolve_fiducial_correspondence,
     fit_affine_transform, compute_residuals, leave_one_out_cv), with the
     intended/etched fiducial positions substituted in place of the
-    not-yet-available freshly re-measured LMD positions. Produces NO LMD
-    output file -- returns a human-readable report string instead.
+    not-yet-available freshly re-measured LMD positions. Produces NO
+    LMD-importable output file, ever -- there is nothing to cut yet at
+    this stage. It DOES now write a Markdown QC report
+    (`preview_qc_report.md`) and plot PNGs to `output_dir` (previously it
+    wrote no files of any kind, only returning a plain-text string).
 
-    Order of operations (plan Section 2.9):
+    Order of operations (plan Section 2.9, now reusing Section 3.1-3.8
+    machinery directly rather than hand-rolling its own outlier/LOO-CV
+    checks and report formatting):
       1. Parse the instrument file; immediately run make_point_set on it
          to hard-fail on any duplicate/empty name -- the EARLIEST point
          in the whole operational workflow such a problem can be caught.
       2. Resolve fiducial correspondence against the intended fiducials
          (same hard-gate + interactive-confirmation flow as the main
          entry point).
-      3. Fit the affine transform and compute residuals.
-      4. Per-fiducial residual outlier check FIRST (find_residual_outlier)
-         -- if one fiducial's residual stands out, report it by name as
-         the actionable fix.
-      5. LOO-CV center-point check SECOND -- compare the estimated
-         interior accuracy against target_radius. If no outlier was found
-         in step 4 but LOO-CV error still exceeds target_radius, report
-         this plainly without speculating on cause (could be unlucky
-         noise or genuine instrument nonlinear distortion -- a single run
-         cannot distinguish these, per plan Section 5 item 7).
+      3. Fit the affine transform, compute residuals, apply the transform
+         to both the fiducials (for the overview/residuals plots) and
+         any targets (for the targets plot, skipped entirely if there are
+         none -- Section 3.1.1's calibration-only case).
+      4. `check_residuals` (3.1, reusing `find_residual_outlier`) and
+         `check_loo_cv` (3.2) are run as real `CheckResult`s -- the SAME
+         functions the main entry point uses -- wrapped into a minimal
+         `QCResult` (only these two checks apply meaningfully to this
+         intended-fiducials-as-stand-in-reference scenario; the other
+         Section 3.3-3.6 checks either need data this entry point doesn't
+         have yet (e.g. the measured-vs-intended comparison, Section 2.6,
+         which BY DEFINITION cannot run before the LMD remount) or aren't
+         meaningful outside the main registration flow).
+      5. All three Section 3.7 plots are generated (plot_targets_overview
+         skipped if there are zero targets), and `generate_qc_report`
+         (3.8) renders everything into one Markdown document, with the
+         preview-specific caveat text passed via `extra_notes`.
 
-    Returns the report as a plain-text string (also suitable for printing
-    to the terminal by preview_main).
+    Returns the report as a plain-text string (also what's printed to the
+    terminal by preview_main, and written verbatim to
+    `output_dir/preview_qc_report.md`).
     """
+    output_dir = Path(output_dir)
+    output_dir.mkdir(parents=True, exist_ok=True)
+
+    config = load_config(config_path)
+    resolved_config = resolve_instrument_config(config, instrument_type)
+
     intended_fiducials = parse_palmrobo(intended_fiducials_path)
     n = determine_fiducial_count(intended_fiducials)
 
     instrument_points = select_parser(instrument_type, instrument_path)
     make_point_set(instrument_points)
 
-    fiducial_candidates, _targets = split_fiducials_and_targets(instrument_points, n)
+    fiducial_candidates, targets = split_fiducials_and_targets(instrument_points, n)
 
     resolved = resolve_fiducial_correspondence(
         fiducial_candidates,
@@ -489,78 +535,97 @@ def run_preview_qc(
     )
 
     transform = fit_affine_transform(resolved.resolved_candidates, intended_fiducials)
-    _per_point_residuals, rms = compute_residuals(
+    per_point_residuals_list, rms = compute_residuals(
         transform, resolved.resolved_candidates, intended_fiducials
     )
-
-    lines = [
-        "LMD Fiducial Matching -- Early Preview QC Report",
-        "=" * 50,
-        "",
-        "CAVEAT: this is an ESTIMATE based on the intended/etched fiducial",
-        "positions, not the final measured-at-LMD-session positions. Its",
-        "validity depends on the measured-vs-intended deviation staying",
-        "small and near-rigid (plan Section 2.6) -- a large deviation",
-        "later would invalidate this preview's conclusions (this caveat",
-        "applies primarily to a residual-outlier finding below; a clean-",
-        "residuals-but-high-LOO-CV finding, if it reflects genuine",
-        "instrument-level nonlinear distortion, would be expected to",
-        "persist regardless of which reference frame is used).",
-        "",
-        f"Overall fit RMS residual: {rms:.4g}",
-        "",
-    ]
+    per_point_residuals = {
+        intended_fiducials[i].name: per_point_residuals_list[i]
+        for i in range(len(intended_fiducials))
+    }
+    predicted_fiducials = apply_transform(transform, resolved.resolved_candidates)
+    transformed_targets = apply_transform(transform, targets)
 
     outlier_name = find_residual_outlier(
         resolved.resolved_candidates, intended_fiducials
     )
-    if outlier_name is not None:
-        lines.append(
-            f"RESIDUAL OUTLIER DETECTED: fiducial '{outlier_name}' has a "
-            "residual that stands out from the others. ACTION: "
-            f"re-measure fiducial '{outlier_name}' now, while the sample "
-            "is still mounted on this instrument."
-        )
-    else:
-        lines.append(
-            "No single fiducial's residual stands out as an outlier -- "
-            "per-fiducial residuals look consistent."
-        )
-
     loo_result = leave_one_out_cv(resolved.resolved_candidates, intended_fiducials)
-    center_error = loo_result.center_point_error
-    lines.append("")
-    lines.append(
-        f"LOO-CV estimated interior (center-point) error: {center_error:.4g} "
-        f"vs. target radius {target_radius}."
-    )
-    if center_error > target_radius:
-        if outlier_name is None:
-            lines.append(
-                "WARNING: estimated interior accuracy exceeds the target "
-                "radius, and no single fiducial was identified as a "
-                "likely cause. This tool cannot determine from a single "
-                "run whether this reflects an unlucky-but-otherwise-fine "
-                "sample or a persistent, instrument-specific nonlinear "
-                "distortion -- no diagnosis is claimed (see plan Section "
-                "5, item 7)."
-            )
-        else:
-            lines.append(
-                "WARNING: estimated interior accuracy exceeds the target "
-                f"radius -- likely related to the residual outlier at "
-                f"'{outlier_name}' reported above; re-measuring it may "
-                "resolve this."
-            )
-    else:
-        lines.append("Estimated interior accuracy is within the target radius.")
 
-    return "\n".join(lines)
+    checks: list[CheckResult] = [
+        check_residuals(
+            per_point_residuals,
+            rms,
+            resolved_config,
+            outlier_name=outlier_name,
+        ),
+        check_loo_cv(loo_result, target_radius, resolved_config["tolerance_fraction"]),
+    ]
+    overall_passed = all(not (c.severity == "fail" and not c.passed) for c in checks)
+    qc_result = QCResult(
+        overall_passed=overall_passed,
+        checks=checks,
+        accuracy_estimate={
+            "full_fit_rms": rms,
+            "loo_cv_center_error": loo_result.center_point_error,
+        },
+    )
+
+    plot_paths = {
+        "overview": output_dir / "preview_overview.png",
+        "residuals": output_dir / "preview_residuals.png",
+    }
+    plot_fiducial_constellation(
+        lmd_fiducials=intended_fiducials,
+        predicted_fiducials=predicted_fiducials,
+        per_point_residuals=per_point_residuals_list,
+        rms=rms,
+        output_path=plot_paths["overview"],
+    )
+    plot_residuals_vs_target_radius(
+        lmd_fiducials=intended_fiducials,
+        predicted_fiducials=predicted_fiducials,
+        target_radius=target_radius,
+        output_path=plot_paths["residuals"],
+    )
+    if transformed_targets:
+        plot_paths["targets"] = output_dir / "preview_targets.png"
+        plot_targets_overview(
+            lmd_fiducials=intended_fiducials,
+            transformed_targets=transformed_targets,
+            output_path=plot_paths["targets"],
+        )
+
+    caveat = (
+        "CAVEAT: this is an ESTIMATE based on the intended/etched fiducial "
+        "positions, not the final measured-at-LMD-session positions. Its "
+        "validity depends on the measured-vs-intended deviation staying "
+        "small and near-rigid (plan Section 2.6) -- a large deviation "
+        "later would invalidate this preview's conclusions (this caveat "
+        "applies primarily to a residual-outlier finding; a clean-"
+        "residuals-but-high-LOO-CV finding, if it reflects genuine "
+        "instrument-level nonlinear distortion, would be expected to "
+        "persist regardless of which reference frame is used)."
+    )
+
+    report_text = generate_qc_report(
+        qc_result=qc_result,
+        plot_paths={key: path.name for key, path in plot_paths.items()},
+        run_metadata={
+            "instrument_path": str(instrument_path),
+            "instrument_type": instrument_type,
+            "intended_fiducials_path": str(intended_fiducials_path),
+            "target_radius": target_radius,
+        },
+        extra_notes=caveat,
+    )
+    (output_dir / "preview_qc_report.md").write_text(report_text)
+
+    return report_text
 
 
 def preview_main(argv: list[str] | None = None) -> None:
     """Entry point for the `lmd-preview-qc` console script (plan Section
-    2.9). Produces no LMD output file -- prints a QC report to the
+    2.9/3.8.1). Produces no LMD output file -- writes a Markdown QC report
+    + plot PNGs to --output-dir, and prints the same report to the
     terminal.
     """
     parser = build_preview_arg_parser()
@@ -571,6 +636,7 @@ def preview_main(argv: list[str] | None = None) -> None:
         instrument_type=args.instrument_type,
         intended_fiducials_path=args.intended_fiducials,
         config_path=args.config,
+        output_dir=args.output_dir,
         target_radius=args.target_radius,
     )
     print(report)

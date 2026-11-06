@@ -507,6 +507,7 @@ def test_run_preview_qc_raises_immediately_on_duplicate_target_name(tmp_path):
         "DUPLICATE,10,10\nDUPLICATE,20,20\n"
     )
     config_path = _write_config(tmp_path)
+    output_dir = tmp_path / "preview_out"
 
     with pytest.raises(ValueError, match="DUPLICATE"):
         run_preview_qc(
@@ -514,6 +515,7 @@ def test_run_preview_qc_raises_immediately_on_duplicate_target_name(tmp_path):
             instrument_type="generic_csv",
             intended_fiducials_path=intended_fiducials_path,
             config_path=config_path,
+            output_dir=output_dir,
             target_radius=15,
             prompt_fn=lambda message: True,
         )
@@ -550,25 +552,30 @@ def test_run_preview_qc_identifies_injected_bad_fiducial_by_name(tmp_path):
     instrument_path.write_text("name,x,y\n" + "\n".join(rows) + "\n")
 
     config_path = _write_config(tmp_path)
+    output_dir = tmp_path / "preview_out"
 
     report = run_preview_qc(
         instrument_path=instrument_path,
         instrument_type="generic_csv",
         intended_fiducials_path=intended_fiducials_path,
         config_path=config_path,
+        output_dir=output_dir,
         target_radius=15,
         prompt_fn=lambda message: True,
     )
 
     assert "m2_40X_cross_center" in report
-    assert "OUTLIER" in report
+    assert "OUTLIER" in report.upper()
 
 
 def test_run_preview_qc_warns_on_high_loo_cv_with_no_outlier(tmp_path):
     """A SMALL, UNIFORM nonlinear distortion (no single fiducial residual
-    standout) that still produces a high LOO-CV error must be reported
-    plainly, WITHOUT claiming a diagnosis (plan Section 2.9's explicit
-    "no-outlier-found-but-still-over-tolerance" case).
+    standout) that still produces a high LOO-CV error must be reported as
+    a FAILING check_loo_cv (3.2) result, with NO outlier blamed by
+    check_residuals (3.1) -- per 3.8.1, the report now reuses these
+    SHARED check functions' own real messages directly (not the earlier,
+    now-superseded hand-rolled report text from Section 2.9's original
+    implementation).
     """
     intended_fiducials_path = FIXTURES_DIR / "palmrobo_fiducials_only.txt"
     intended = parse_palmrobo(intended_fiducials_path)
@@ -585,41 +592,143 @@ def test_run_preview_qc_warns_on_high_loo_cv_with_no_outlier(tmp_path):
     instrument_path.write_text("name,x,y\n" + "\n".join(rows) + "\n")
 
     config_path = _write_config(tmp_path)
+    output_dir = tmp_path / "preview_out"
 
     report = run_preview_qc(
         instrument_path=instrument_path,
         instrument_type="generic_csv",
         intended_fiducials_path=intended_fiducials_path,
         config_path=config_path,
+        output_dir=output_dir,
         target_radius=0.5,  # deliberately tiny, to force an over-tolerance warning
         prompt_fn=lambda message: True,
     )
 
-    assert "No single fiducial's residual stands out" in report
-    assert "WARNING" in report
-    assert "cannot determine" in report
+    # check_residuals' own clean-pass wording -- no outlier was blamed.
+    assert "no residual outlier detected" in report
+    # check_loo_cv's own over-threshold wording.
+    assert "EXCEEDS the tolerance threshold" in report
 
 
 def test_run_preview_qc_produces_no_lmd_output_file(tmp_path):
     """This entry point produces NO LMD output file -- there is nothing
-    to cut yet (plan Section 2.9). Uses the matching fixture pair (2.8's
-    identity-transform scenario) so correspondence resolves cleanly,
-    isolating this test to the "no file written" assertion rather than
-    coupling it to a specific correspondence/residual scenario.
+    to cut yet (plan Section 2.9) -- but, per item 3.8.1, it DOES now
+    produce a Markdown QC report and plot PNGs in `output_dir` (previously
+    it wrote no files of any kind). Uses the matching fixture pair (2.8's
+    identity-transform scenario) so correspondence resolves cleanly.
     """
     intended_fiducials_path = FIXTURES_DIR / "palmrobo_matching_generic_instrument.txt"
     instrument_path = FIXTURES_DIR / "generic_instrument.csv"
     config_path = _write_config(tmp_path)
+    output_dir = tmp_path / "preview_out"
 
-    before = set(tmp_path.iterdir())
     run_preview_qc(
         instrument_path=instrument_path,
         instrument_type="generic_csv",
         intended_fiducials_path=intended_fiducials_path,
         config_path=config_path,
+        output_dir=output_dir,
         target_radius=15,
         prompt_fn=lambda message: True,
     )
-    after = set(tmp_path.iterdir())
 
-    assert after == before  # no new files written anywhere
+    # No LMD-importable output file anywhere -- this entry point never
+    # produces one (there is nothing to cut yet).
+    all_written_files = list(output_dir.iterdir())
+    assert not any(f.suffix == ".txt" for f in all_written_files)
+
+    # But the QC artifacts (report + plots) ARE produced, in output_dir.
+    report_path = output_dir / "preview_qc_report.md"
+    assert report_path.exists()
+    assert (output_dir / "preview_overview.png").exists()
+    assert (output_dir / "preview_residuals.png").exists()
+    assert (output_dir / "preview_targets.png").exists()
+
+
+def test_run_preview_qc_report_includes_caveat_text(tmp_path):
+    """Per plan Section 3.8.1's acceptance criteria, the preview-specific
+    caveat text (this is an estimate based on intended/etched positions,
+    not final LMD-measured positions) must be prominently included in the
+    rendered Markdown report.
+    """
+    intended_fiducials_path = FIXTURES_DIR / "palmrobo_matching_generic_instrument.txt"
+    instrument_path = FIXTURES_DIR / "generic_instrument.csv"
+    config_path = _write_config(tmp_path)
+    output_dir = tmp_path / "preview_out"
+
+    run_preview_qc(
+        instrument_path=instrument_path,
+        instrument_type="generic_csv",
+        intended_fiducials_path=intended_fiducials_path,
+        config_path=config_path,
+        output_dir=output_dir,
+        target_radius=15,
+        prompt_fn=lambda message: True,
+    )
+
+    report_text = (output_dir / "preview_qc_report.md").read_text()
+    assert "CAVEAT" in report_text
+    assert "intended/etched" in report_text
+
+
+def test_run_preview_qc_skips_targets_plot_when_no_targets(tmp_path):
+    """plot_targets_overview is skipped (per Section 3.8.1) when the
+    preview instrument file has zero targets (a calibration-only run, per
+    Section 3.1.1) -- there is nothing meaningful to plot.
+    """
+    intended_fiducials_path = FIXTURES_DIR / "palmrobo_fiducials_only.txt"
+    # Instrument file with ONLY 5 fiducial rows, no targets.
+    intended = parse_palmrobo(intended_fiducials_path)
+    rows = [f"{p.name},{p.x},{p.y}" for p in intended]
+    instrument_path = tmp_path / "instrument.csv"
+    instrument_path.write_text("name,x,y\n" + "\n".join(rows) + "\n")
+
+    config_path = _write_config(tmp_path)
+    output_dir = tmp_path / "preview_out"
+
+    run_preview_qc(
+        instrument_path=instrument_path,
+        instrument_type="generic_csv",
+        intended_fiducials_path=intended_fiducials_path,
+        config_path=config_path,
+        output_dir=output_dir,
+        target_radius=15,
+        prompt_fn=lambda message: True,
+    )
+
+    assert (output_dir / "preview_overview.png").exists()
+    assert (output_dir / "preview_residuals.png").exists()
+    assert not (output_dir / "preview_targets.png").exists()
+
+
+def test_run_preview_qc_terminal_summary_matches_returned_report(tmp_path, capsys):
+    """`preview_main` prints a plain-text equivalent to the terminal,
+    matching the plan's "Markdown file + terminal summary" pattern
+    (Section 3.8) now also followed by the preview entry point.
+    """
+    from lmd_fiducial_matching.cli import build_preview_arg_parser, preview_main
+
+    intended_fiducials_path = FIXTURES_DIR / "palmrobo_matching_generic_instrument.txt"
+    instrument_path = FIXTURES_DIR / "generic_instrument.csv"
+    config_path = _write_config(tmp_path)
+    output_dir = tmp_path / "preview_out"
+
+    preview_main(
+        [
+            "--instrument",
+            str(instrument_path),
+            "--instrument-type",
+            "generic_csv",
+            "--intended-fiducials",
+            str(intended_fiducials_path),
+            "--config",
+            str(config_path),
+            "--output-dir",
+            str(output_dir),
+            "--target-radius",
+            "15",
+        ]
+    )
+    captured = capsys.readouterr()
+    report_text = (output_dir / "preview_qc_report.md").read_text()
+    assert report_text.strip() in captured.out

@@ -1060,14 +1060,15 @@ of the above. NEXT: Phase 2, starting with item 2.1 (YAML config module))
       -> str` in reporting.py; WIRED into `run_registration` (cli.py),
       which now always generates all 3 plots + writes/prints the Markdown
       report, pass or fail, before the QC-gate raise.
-- [ ] 3.8.1 Upgrade `lmd-preview-qc` to use the new Markdown/plot reporting
-      (NEW item, added 2026-10-30 during Phase 3 kickoff discussion -- see
-      the dated Notes entry below for the full discussion. Section 2.9's
-      own text always said the preview report should use "the same
+- [x] 3.8.1 Upgrade `lmd-preview-qc` to use the new Markdown/plot reporting
+      (IMPLEMENTED 2026-11-06 -- see the dated Notes entry below for the
+      full design discussion and the new `--output-dir` argument). Section
+      2.9's own text always said the preview report should use "the same
       Markdown/terminal format as the main QC report (3.8)," but this
       couldn't be built during Phase 2 since reporting.py/plotting.py
-      didn't exist yet -- `run_preview_qc` currently hand-assembles a
-      plain-text string. This item closes that gap once 3.7/3.8 exist.)
+      didn't exist yet. `run_preview_qc` now builds a minimal `QCResult`
+      from `check_residuals`+`check_loo_cv` and renders it through
+      `generate_qc_report` + all 3 Section 3.7 plot functions.
 - [ ] 3.9 Phase 3 integration tests
 - [ ] 3.10 Final consolidation
 
@@ -2909,3 +2910,191 @@ of the above. NEXT: Phase 2, starting with item 2.1 (YAML config module))
   `accuracy_estimate` dict, a per-check breakdown table, and the
   correspondence/measured-vs-intended warnings log, per the plan's
   existing (now-revised) acceptance criteria.
+- **2026-11-06 (continued) -- items 3.7, 3.8, and 3.8.1 all IMPLEMENTED in
+  one session, following directly from the design session recorded
+  immediately above.** Full suite: 222/222 passing at the end of this
+  entry; `black .` clean.
+
+  **3.7 (`plotting.py`)**: all three plot functions implemented exactly
+  per the finalized designs above, ported directly from the already-
+  reviewed `tmp_plot_drafts/draft_*.py` scripts. 7 new tests in
+  `tests/test_plotting.py` (2 for `plot_fiducial_constellation`
+  including a mismatched-lengths `ValueError` test; 3 for
+  `plot_residuals_vs_target_radius` including a dedicated test
+  confirming the target-radius reference circle renders at the EXACT
+  configured radius, verified via a `plt.Circle`-constructor
+  spy/monkeypatch capturing `.radius` at call time -- NOT via any visual/
+  pixel inspection of the saved image, per this project's standing "never
+  examine the .png output files" rule; 2 for `plot_targets_overview`
+  including explicit zero-targets handling). All 7 passed on the FIRST
+  implementation attempt -- attributed directly to the preceding
+  interactive design session having already caught and fixed the two
+  real issues (too-small perturbation magnitude; the `set_xlim`/
+  `set_aspect` ordering bug) that would otherwise have surfaced here.
+
+  **3.8 (`reporting.py`)**: `generate_qc_report(qc_result, plot_paths,
+  run_metadata) -> str` implemented as a pure string-building function
+  (no file I/O inside it, consistent with this project's functional-style
+  conventions) assembling: a PASS/FAIL banner, the two-key
+  `accuracy_estimate` section, a per-check Markdown table (severity +
+  passed + message for every `CheckResult`), a NEW per-fiducial residual
+  table (pulled from whichever check's `details` happens to carry
+  `per_point_residuals` -- currently `check_residuals`, 3.1 -- via a
+  small `_find_per_point_residuals` helper, rather than requiring a
+  dedicated `QCResult` field), all three embedded plot images (missing
+  `plot_paths` keys are tolerated/omitted, not an error -- needed later
+  by 3.8.1's zero-targets case), a warnings log (every `severity="warn"`
+  check's message, pulled out separately for quick scanning), and a Run
+  Information section rendering `run_metadata` verbatim. 3 new tests in
+  `tests/test_reporting.py` (all-pass case, mixed pass/fail case, and a
+  per-check-table severity/passed-presence check).
+
+  **CLI wiring (`cli.py`, `run_registration`)**: after computing
+  `transform`/`transformed_targets`/`transformed_fiducials`/
+  `per_point_residuals`/`rms` and running `run_qc_checks`, the function
+  now ALWAYS (pass or fail) generates all three plots (named
+  `<output_stem>_overview.png`/`_residuals.png`/`_targets.png`, alongside
+  the eventual output file) and writes+prints the Markdown report
+  (`<output_stem>_qc_report.md`) -- only AFTER that does it check
+  `qc_result.overall_passed` and raise (skipping the final
+  `write_palmrobo` call) if QC failed. This was a deliberate ordering
+  choice, not incidental: the report's whole purpose is explaining a run's
+  outcome, including WHY it failed, so it must exist even when the final
+  LMD file is withheld. 2 new tests in `tests/test_cli.py`
+  (`test_run_registration_always_produces_plots_and_qc_report` confirms
+  all 4 artifacts -- 3 plots + report -- exist and the report references
+  all 3 plot filenames + "PASS"; `test_run_registration_produces_qc_report_even_when_qc_fails`
+  confirms the report (with "FAIL") and plots are STILL written even
+  though the final output file is correctly withheld).
+
+  **User-driven verification BEFORE proceeding to 3.8.1** (explicitly
+  requested, not something the agent did unprompted): rather than taking
+  "the plots/report are correct" on faith, the user asked (1) for a
+  plain-language summary of what was built and how it fits the bigger
+  picture, and (2) a direct, skeptical check that nothing was hardcoded
+  (sample-specific fiducial names/coordinates, a fixed target radius,
+  etc.) given that this tool must handle DIFFERENT samples with different
+  fiducial layouts and target radii per run. The agent verified this
+  directly via `search_files` against the actual shipped `src/` code (not
+  tests, not the throwaway `tmp_plot_drafts/` scripts) and confirmed:
+  every occurrence of a real sample name/coordinate (e.g. "m0"-"m4",
+  132289.3) found anywhere in `src/` is ONLY inside docstrings/comments
+  describing PAST verification work, never inside executable logic;
+  `plotting.py` itself contains ZERO occurrences of any sample-specific
+  name or number; fiducial labels in every plot come from each `Point`'s
+  own `.name` field, and `target_radius`/`lmd_fiducials`/
+  `predicted_fiducials`/`transformed_targets` are always passed in as
+  real function arguments sourced from that run's actual input files.
+  The user ALSO asked to physically open and view a real generated
+  report + its 3 plots directly (not just read a description of them) --
+  the agent generated a real example run's full output into a scratch
+  `examples/example_qc_report/` directory (explicitly temporary, deleted
+  immediately after the user confirmed the review was satisfactory; NOT
+  committed) specifically so the user could open the actual `.md` file
+  and actual `.png` files in their own editor. Per the project's standing
+  rule, the agent at no point attempted to open/analyze those image files
+  itself.
+
+  **3.8.1 (`cli.py`, `run_preview_qc` + `build_preview_arg_parser`)**: a
+  real, necessary design gap was found and resolved via direct user
+  discussion before implementation (not guessed at): the plan's revised
+  Section 3.8.1 text said this entry point should now write a Markdown
+  report + plot PNGs to disk, but `run_preview_qc` had NO output-location
+  argument of any kind (it previously wrote zero files, only returning a
+  string). The agent proposed adding a REQUIRED `--output-dir` argument
+  (consistent with this project's "no silent defaults" convention used
+  everywhere else, e.g. `--config`/`--output` on the main entry point) --
+  confirmed directly with the user via a plain-language explanation of
+  what the two CLI tools do and why this specific gap existed, after an
+  initial overly-technical explanation attempt was correctly called out
+  as unclear ("I don't understand").
+
+  **Design decision, confirmed directly by the user's own description of
+  intent**: "I want the same sort of analysis outputs whether we are
+  looking at the sample on the LMD instrument or we're comparing the
+  fiducials while it's on the other instrument versus the expected
+  fiducials" -- i.e. `lmd-preview-qc` should produce the SAME KIND of
+  report+plots as `lmd-register`, just using intended/etched fiducials as
+  the stand-in reference, confirming the whole premise of item 3.8.1
+  rather than introducing any new design question.
+
+  **Implementation, confirmed explicitly as "pretty much just calling the
+  same functions... no new calculations or new functions" (user's own
+  characterization, confirmed accurate) -- a pure wiring exercise**:
+  `run_preview_qc` now builds a minimal `QCResult` from exactly TWO real
+  `CheckResult`s -- `check_residuals` (3.1, reusing the already-built
+  `find_residual_outlier`) and `check_loo_cv` (3.2) -- the only two
+  checks that meaningfully apply to the intended-fiducials-as-stand-in-
+  reference scenario (the other 3.3-3.6 checks either need data this
+  entry point fundamentally doesn't have yet -- e.g. the measured-vs-
+  intended comparison, Section 2.6, which BY DEFINITION cannot run before
+  the LMD remount -- or aren't meaningful outside the main registration
+  flow, e.g. `check_bounds` needs REAL transformed targets from a
+  committed fit, not a preview estimate). Generates all three Section 3.7
+  plots (skipping `plot_targets_overview` when `transformed_targets` is
+  empty -- the calibration-only case, Section 3.1.1) and renders
+  everything through the SAME `generate_qc_report` (3.8) the main entry
+  point uses.
+
+  **One small, genuinely NEW addition to `generate_qc_report` itself**
+  (not scope creep -- directly required by 3.8.1's own needs): a new
+  optional `extra_notes: str | None = None` parameter, rendered as a
+  Markdown blockquote directly under the PASS/FAIL banner when provided,
+  letting `run_preview_qc` surface its "this is an estimate based on
+  intended/etched positions, not final LMD-measured positions" caveat
+  through the SAME shared report generator -- rather than adding a
+  preview-specific field to `QCResult` (which would be semantically wrong,
+  since this caveat is about the REFERENCE DATA's provenance, not a
+  property of any individual check) or building a second, parallel
+  ad-hoc formatter (which is exactly what 3.8.1 exists to eliminate). 2
+  new tests in `tests/test_reporting.py` confirm `extra_notes` is
+  included when provided and the notes section is omitted entirely when
+  not (the default, used by the main `lmd-register` entry point, which
+  has no such caveat).
+
+  **`build_preview_arg_parser` updated**: new REQUIRED `--output-dir`
+  argument (no default -- consistent with `--config`/`--output` on the
+  main entry point's own no-silent-defaults design), with a help string
+  documenting the three files it will contain and explicitly reiterating
+  that no LMD-importable file is ever produced here.
+
+  **7 existing/new tests in `tests/test_cli.py`** (all now passing,
+  updated/added together): the 3 pre-existing duplicate-name/outlier-
+  identification tests updated to pass the new required `output_dir`
+  parameter (no behavior change to their own assertions, since name
+  validation and outlier identification are unchanged); the LOO-CV-
+  warning test's assertions REWRITTEN (not merely updated) to check for
+  the SHARED `check_residuals`/`check_loo_cv` functions' own real message
+  text ("no residual outlier detected", "EXCEEDS the tolerance
+  threshold") instead of the OLD hand-rolled report's now-nonexistent
+  phrasing ("No single fiducial's residual stands out", "cannot
+  determine") -- a deliberate, expected consequence of 3.8.1's whole
+  point (reusing real check messages instead of inventing preview-
+  specific wording), not a regression; the "no LMD output file" test
+  REWRITTEN to additionally confirm the QC report + plots ARE now
+  produced (previously it asserted NO files of any kind were written,
+  which is no longer true by design); 2 genuinely NEW tests added
+  (`test_run_preview_qc_report_includes_caveat_text`,
+  `test_run_preview_qc_skips_targets_plot_when_no_targets`,
+  `test_run_preview_qc_terminal_summary_matches_returned_report` -- the
+  last confirming `preview_main`'s printed terminal output matches the
+  same Markdown report written to disk, per 3.8's "Markdown file +
+  terminal summary" pattern now also followed here).
+
+  **Full suite: 222/222 passing** (205 baseline this session's start + 7
+  plotting + 3 reporting + 2 cli-registration-wiring + 5 cli-preview-
+  updates = 222); `black .` reformatted `cli.py` only on the final pass
+  (one leftover unformatted block from the 3.8.1 edit), re-verified green.
+
+  **THIS COMPLETES PHASE 3 ITEMS 3.7, 3.8, AND 3.8.1 IN FULL.**
+
+  **NEXT: item 3.9** (Phase 3 integration tests) -- extend the existing
+  Phase 2.7-style end-to-end test with deliberately corrupted synthetic
+  inputs (mismatched/wrong fiducial count, simulated units error/huge
+  scale, collinear fiducials, out-of-bounds transformed targets, an
+  ambiguous-correspondence scenario reusing the Phase 1.4 ambiguous
+  fixture), confirming each is caught and correctly reported by the QC
+  layer with `overall_passed=False` and a report clearly naming which
+  check(s) failed. Followed by item 3.10 (final consolidation: full
+  `pytest` + `black --check .` across the whole package, confirming the
+  Phase 1-3 exit criteria are jointly met).

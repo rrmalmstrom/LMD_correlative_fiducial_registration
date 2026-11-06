@@ -164,3 +164,35 @@ def test_generate_qc_report_per_check_table_lists_severity_and_passed(tmp_path):
     # Every check's severity category should be represented somewhere.
     assert "fail" in report.lower()
     assert "warn" in report.lower()
+
+
+def test_generate_qc_report_includes_extra_notes_when_provided(tmp_path):
+    """`extra_notes` (ADDED for item 3.8.1 -- see PROGRESS.md) lets a
+    caller surface prominent free-text notes (e.g. the lmd-preview-qc
+    entry point's "this is an estimate, not final" caveat) without
+    requiring a dedicated QCResult field -- shared, reusable mechanism for
+    any future caller with similar needs, not preview-specific plumbing
+    baked into generate_qc_report itself.
+    """
+    from lmd_fiducial_matching.reporting import generate_qc_report
+
+    qc_result = _all_pass_qc_result()
+    report = generate_qc_report(
+        qc_result=qc_result,
+        plot_paths=_plot_paths(tmp_path),
+        run_metadata={},
+        extra_notes="CAVEAT: this is a preview estimate, not final.",
+    )
+    assert "CAVEAT: this is a preview estimate, not final." in report
+
+
+def test_generate_qc_report_omits_notes_section_when_not_provided(tmp_path):
+    from lmd_fiducial_matching.reporting import generate_qc_report
+
+    qc_result = _all_pass_qc_result()
+    report = generate_qc_report(
+        qc_result=qc_result,
+        plot_paths=_plot_paths(tmp_path),
+        run_metadata={},
+    )
+    assert "CAVEAT" not in report

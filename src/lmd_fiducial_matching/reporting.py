@@ -64,6 +64,7 @@ def generate_qc_report(
     qc_result: QCResult,
     plot_paths: dict[str, Path],
     run_metadata: dict,
+    extra_notes: str | None = None,
 ) -> str:
     """Produce a Markdown QC report document (plan Section 3.8).
 
@@ -81,6 +82,16 @@ def generate_qc_report(
     (input file paths, timestamps, etc.) rendered verbatim in a "Run
     Information" section.
 
+    `extra_notes` (optional, default None -- ADDED for item 3.8.1) lets a
+    caller surface a prominent free-text note/caveat right under the
+    PASS/FAIL banner, rendered as a Markdown blockquote. Added so
+    `lmd-preview-qc` (Section 3.8.1) can include its "this is an estimate
+    based on intended/etched positions, not final LMD-measured positions"
+    caveat through the SAME shared report generator, rather than requiring
+    a preview-specific QCResult field or a separate ad-hoc formatter. When
+    omitted (the common case for the main `lmd-register` entry point, which
+    has no such caveat), no notes section is rendered at all.
+
     Returns the full Markdown document as a string. The caller (CLI
     orchestration) is responsible for writing this to a `.md` file
     alongside the CLI's other output artifacts, and for printing an
@@ -95,6 +106,8 @@ def generate_qc_report(
         + ("PASS" if qc_result.overall_passed else "FAIL")
         + "\n\n"
     )
+    if extra_notes:
+        banner += "> " + extra_notes.replace("\n", "\n> ") + "\n\n"
 
     accuracy_section = "## Accuracy Estimate\n\n"
     accuracy_section += (
