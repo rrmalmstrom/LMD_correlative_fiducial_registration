@@ -1079,7 +1079,24 @@ of the above. NEXT: Phase 2, starting with item 2.1 (YAML config module))
       didn't exist yet. `run_preview_qc` now builds a minimal `QCResult`
       from `check_residuals`+`check_loo_cv` and renders it through
       `generate_qc_report` + all 3 Section 3.7 plot functions.
-- [ ] 3.9 Phase 3 integration tests
+- [x] 3.9 Phase 3 integration tests (DONE, 2026-11-06 -- SCOPE CLARIFIED
+      via direct user discussion before any test was written; see the
+      dated Notes entries below for the full discussion). Of the plan's
+      original 5 corrupted-input scenarios, only 2 needed DEDICATED
+      integration-test coverage here: `test_run_registration_integration_wrong_fiducial_count_through_real_cli`
+      and `test_run_registration_integration_ambiguous_correspondence_through_real_cli`
+      (both confirm an early-hard-gate function's already-unit-tested
+      behavior survives being wired into the REAL `run_registration` CLI
+      pipeline -- real file parsing/config loading included -- which
+      their existing test_core.py unit tests, testing the functions in
+      isolation, do not cover). The units-error and collinearity
+      scenarios were confirmed redundant with their own existing
+      dedicated unit tests (check_transform_sanity, check_geometry_degeneracy)
+      and deliberately NOT duplicated; the out-of-bounds-target scenario
+      is covered by `test_run_registration_out_of_bounds_exclude_flow_omits_only_bad_target`/
+      `test_run_registration_out_of_bounds_decline_raises_no_output`
+      (added earlier the same session, alongside the `check_bounds`
+      warn-and-ask redesign these tests exercise). Full suite: 234/234.
 - [ ] 3.10 Final consolidation
 
 ## Notes / decisions made during implementation
@@ -3365,3 +3382,71 @@ of the above. NEXT: Phase 2, starting with item 2.1 (YAML config module))
   original single-scenario description, since the design itself changed
   substantially during this session's discussion). These two remaining
   tests are NOT yet written as of this entry.
+- **2026-11-06 (continued) -- the two remaining 3.9 integration tests
+  (wrong fiducial count, ambiguous correspondence) WRITTEN and PASSED on
+  the first attempt, completing item 3.9 in full. Full suite: 234/234
+  passing; `black .` reformatted test_cli.py only, re-verified green.**
+
+  `test_run_registration_integration_wrong_fiducial_count_through_real_cli`:
+  uses the real `palmrobo_fiducials_only.txt` fixture (N=5) as the LMD
+  reference, a deliberately 3-row instrument CSV (fewer than the required
+  5 fiducial candidates), and confirms `run_registration` raises
+  `ValueError` matching "fewer rows" (the exact message from
+  `split_fiducials_and_targets`), with no output file, QC report, or
+  plot PNGs produced.
+
+  `test_run_registration_integration_ambiguous_correspondence_through_real_cli`:
+  hand-writes a synthetic PALMRobo-format fixture (via a small local
+  helper function, since the real m0-m4 fixture is deliberately chiral/
+  asymmetric and can never produce an ambiguous-correspondence scenario)
+  containing an exact SQUARE 4-fiducial layout -- used identically for
+  the LMD reference, intended/etched reference, AND instrument file (all
+  noise-free, correct order) -- so the square's own 4-fold rotational
+  symmetry makes the correspondence search's margin genuinely ~0,
+  undecidable. Confirms `run_registration` raises `RuntimeError` matching
+  "ambiguous" (the message from `resolve_fiducial_correspondence`), with
+  no output file, QC report, or plot PNGs produced.
+
+  Both tests are deliberately positioned as end-to-end confirmations of
+  ALREADY-unit-tested behavior (both `split_fiducials_and_targets` and
+  `resolve_fiducial_correspondence` already have their own dedicated,
+  passing unit tests in `test_core.py`, exercising the same logic in
+  isolation with hand-built `Point` lists) -- the NEW claim these two
+  tests add is specifically that this behavior survives being wired into
+  the REAL, full `run_registration` CLI pipeline (actual file parsing via
+  `parse_palmrobo`/`select_parser`, actual YAML config loading via
+  `load_config`/`resolve_instrument_config`, actual parser dispatch),
+  which no existing test (before this entry) actually exercised for
+  either scenario.
+
+  **THIS COMPLETES ITEM 3.9 IN FULL.** Per the extensive discussion
+  recorded in the preceding entries this session, 3.9's FINAL scope
+  (deliberately narrower than the plan's original literal 5-scenario
+  list, via explicit, reasoned user decisions at every step) is:
+    - wrong fiducial count -- dedicated integration test (this entry).
+    - ambiguous correspondence -- dedicated integration test (this entry).
+    - out-of-bounds target -- dedicated integration tests (added earlier
+      this same session, alongside the `check_bounds` severity/warn-and-
+      ask redesign those tests exercise).
+    - units error -- NO dedicated integration test; confirmed redundant
+      with `check_transform_sanity`'s own existing unit tests, and
+      clarified (no code change) that per-instrument `scale_range`
+      overrides ALREADY let an operator configure a tight, instrument-
+      specific sanity range via the existing config-merging system.
+    - collinear/degenerate geometry -- NO dedicated integration test;
+      confirmed redundant with `check_geometry_degeneracy`'s own existing
+      unit tests, per direct, unprompted user pushback ("why focus on
+      this one way fiducials can differ... all the other tests will
+      catch that").
+
+  **NEXT: item 3.10** (final consolidation) -- run the full `pytest`
+  suite and a `black --check .` pass across the entire package one more
+  time, confirming the Phase 1-3 exit criteria from the plan's own
+  Section 4.4 item 3.10 are jointly met: a tested core library; a working
+  end-to-end CLI that ingests an LMD fiducial file + one instrument file
+  + a required intended-fiducial file and emits a validly-structured LMD
+  output file; and a QC layer that blocks or prominently warns on
+  failure, always producing a human-readable Markdown report with
+  (THREE, per the revised Section 3.7) plots and a quantified accuracy
+  estimate. This is the final gate before Phases 1-3 of the plan are
+  considered complete in full.

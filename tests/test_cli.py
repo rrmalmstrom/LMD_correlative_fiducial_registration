@@ -362,6 +362,152 @@ def test_run_registration_raises_immediately_on_duplicate_target_name(tmp_path):
 
 
 # ---------------------------------------------------------------------------
+# 3.9 Phase 3 integration tests (early-hard-gate scenarios) -- confirmed
+# via explicit user discussion to be the ONLY two of the plan's originally-
+# listed 5 corrupted-input scenarios needing DEDICATED integration-test
+# coverage here: "wrong fiducial count" and "ambiguous correspondence" are
+# caught by an EARLY HARD GATE (split_fiducials_and_targets /
+# resolve_fiducial_correspondence) BEFORE a transform is ever fit -- they
+# never reach run_qc_checks/QCResult at all, unlike the other 3 plan-listed
+# scenarios (units error, collinear geometry, out-of-bounds target), which
+# all flow through to a real QCResult. The units-error and collinearity
+# scenarios were explicitly confirmed redundant with their own already-
+# existing dedicated unit tests (check_transform_sanity,
+# check_geometry_degeneracy in test_qc.py) and are NOT duplicated here;
+# the out-of-bounds scenario is covered by the two dedicated tests added
+# immediately above this section. See PROGRESS.md for the full discussion.
+#
+# The existing test_run_registration_raises_immediately_on_duplicate_target_name
+# (immediately above) already confirms a THIRD early-gate scenario
+# (make_point_set) end-to-end -- these two tests complete that set.
+# ---------------------------------------------------------------------------
+
+
+def test_run_registration_integration_wrong_fiducial_count_through_real_cli(
+    tmp_path,
+):
+    """Corrupted-input scenario: the non-LMD instrument file has FEWER
+    total rows than the LMD reference file's own fiducial count (N=5,
+    from the real m0-m4 fixture) -- an impossible situation (cannot even
+    extract 5 fiducial candidates from a 3-row file). `split_fiducials_and_targets`
+    (Phase 1, item 1.2) already has its own dedicated unit test for this
+    exact logic in isolation (test_core.py); THIS test instead confirms
+    the behavior survives being wired into the REAL, full `run_registration`
+    CLI pipeline (real file parsing, real config loading, real parser
+    dispatch) -- a genuinely different, previously-uncovered claim. No
+    output file, QC report, or plots are produced, since this is caught
+    before a transform is ever fit.
+    """
+    lmd_fiducials_path = FIXTURES_DIR / "palmrobo_fiducials_only.txt"  # N=5
+    intended_fiducials_path = tmp_path / "intended.txt"
+    intended_fiducials_path.write_text(lmd_fiducials_path.read_text())
+
+    # Only 3 rows total -- fewer than the required N=5 fiducial candidates.
+    instrument_path = tmp_path / "instrument.csv"
+    instrument_path.write_text("name,x,y\nFID0,0,0\nFID1,1,0\nFID2,2,0\n")
+
+    config_path = _write_config(tmp_path)
+    output_path = tmp_path / "output.txt"
+
+    with pytest.raises(ValueError, match="fewer rows"):
+        run_registration(
+            lmd_fiducials_path=lmd_fiducials_path,
+            instrument_path=instrument_path,
+            instrument_type="generic_csv",
+            intended_fiducials_path=intended_fiducials_path,
+            config_path=config_path,
+            output_path=output_path,
+            target_radius=15,
+            prompt_fn=lambda message: True,
+        )
+
+    assert not output_path.exists()
+    assert not (tmp_path / "output_qc_report.md").exists()
+    assert not (tmp_path / "output_overview.png").exists()
+
+
+def test_run_registration_integration_ambiguous_correspondence_through_real_cli(
+    tmp_path,
+):
+    """Corrupted-input scenario: a deliberately SYMMETRIC (square)
+    fiducial constellation makes correspondence genuinely ambiguous (per
+    plan Section 1.2.3 -- an exact square's R_worst_case is ~0, so no
+    margin_fraction * R_worst_case threshold can ever be decisively
+    cleared). `resolve_fiducial_correspondence` (Phase 1, item 1.5)
+    already has its own dedicated unit test for this exact logic in
+    isolation (test_core.py); THIS test instead confirms the behavior
+    survives being wired into the REAL, full `run_registration` CLI
+    pipeline. No output file, QC report, or plots are produced, since
+    this is caught before a transform is ever fit. (The real m0-m4
+    fixture used elsewhere in this file is deliberately chiral/asymmetric
+    and can therefore never produce this scenario -- a synthetic, hand-
+    written square constellation PALMRobo file is required here.)
+    """
+    square_fiducials = [
+        ("SQ0", 0.0, 0.0),
+        ("SQ1", 10000.0, 0.0),
+        ("SQ2", 10000.0, 10000.0),
+        ("SQ3", 0.0, 10000.0),
+    ]
+
+    def _write_palmrobo_fiducials_file(path, fiducials):
+        lines = [
+            "PALMRobo Elements",
+            "Version:\tV 4.9.0.0",
+            "Date, Time :\t19.10.2026\t11:04:23",
+            "",
+            "MICROMETER",
+            "Elements :",
+            "",
+            "Type\tColor\tThickness\tNo\tLaser function\tCutShot\tArea\tZ\tWell\tObjective\tComment\tCoordinates\t",
+            "",
+        ]
+        for i, (name, x, y) in enumerate(fiducials):
+            lines.append(
+                f"Dot\tblue\t11\t{i + 1}\tLPC\t0,0\t0.000\t6612\tmanual\t"
+                f"63x - LD Plan-Neofluar 63x/0.75 Korr M27\t{name}\t"
+            )
+            lines.append(f".\t{x},{y}")
+            lines.append("")
+        path.write_text("\n".join(lines) + "\n")
+
+    lmd_fiducials_path = tmp_path / "lmd_square.txt"
+    _write_palmrobo_fiducials_file(lmd_fiducials_path, square_fiducials)
+
+    intended_fiducials_path = tmp_path / "intended_square.txt"
+    _write_palmrobo_fiducials_file(intended_fiducials_path, square_fiducials)
+
+    # Instrument file: the SAME square geometry (noise-free, correct
+    # order) -- multiple permutations (the square's own symmetries) tie
+    # for best, making the margin ~0 and undecidable.
+    instrument_path = tmp_path / "instrument.csv"
+    instrument_path.write_text(
+        "name,x,y\n"
+        + "\n".join(f"{name},{x},{y}" for name, x, y in square_fiducials)
+        + "\n"
+    )
+
+    config_path = _write_config(tmp_path)
+    output_path = tmp_path / "output.txt"
+
+    with pytest.raises(RuntimeError, match="ambiguous"):
+        run_registration(
+            lmd_fiducials_path=lmd_fiducials_path,
+            instrument_path=instrument_path,
+            instrument_type="generic_csv",
+            intended_fiducials_path=intended_fiducials_path,
+            config_path=config_path,
+            output_path=output_path,
+            target_radius=15,
+            prompt_fn=lambda message: True,
+        )
+
+    assert not output_path.exists()
+    assert not (tmp_path / "output_qc_report.md").exists()
+    assert not (tmp_path / "output_overview.png").exists()
+
+
+# ---------------------------------------------------------------------------
 # 3.6 -- run_qc_checks wired into run_registration: any failing QC check
 # must unconditionally block output, no override of any kind.
 # ---------------------------------------------------------------------------
