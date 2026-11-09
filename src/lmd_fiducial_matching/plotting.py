@@ -1,10 +1,11 @@
 """Matplotlib diagrams for the QC report.
 
 Three distinct plot functions, each answering a different operator
-question (plan Section 4.4 item 3.7 -- REVISED from a single-plot design
-to three, via an interactive design-review session using draft PNGs; see
-PROGRESS.md's 2026-11-06 Notes entry for the full session, including every
-design decision's rationale and iteration history):
+question (plan Section 4.4 item 3.7 -- REVISED TWICE: originally a single
+plot, then split into three via an interactive design-review session,
+THEN combined into a single multi-page PDF per explicit post-3.10 user
+feedback; see PROGRESS.md's 2026-11-06 Notes entries for the full history
+of both revisions):
 
 1. `plot_fiducial_constellation` -- "does my fit land on the real physical
    fiducial marks?" Overview of expected vs. predicted fiducial positions,
@@ -20,19 +21,24 @@ design decision's rationale and iteration history):
    target/ROI positions (numbered by instrument-file order), in
    millimeters. No residuals are computed or shown for targets.
 
-All three are generated for every run (not only on failure) and are
-embedded in the Markdown QC report (reporting.py, Section 3.8).
+Each of the three functions above draws onto a matplotlib `Axes` PROVIDED
+by its caller, rather than saving its own standalone file -- this is what
+lets `save_qc_plots_pdf` (below) compose all three as separate PAGES of
+ONE multi-page PDF (via `matplotlib.backends.backend_pdf.PdfPages`),
+instead of three separate image files. `save_qc_plots_pdf` is the single
+entry point `cli.py` actually calls; the three individual plot functions
+remain independently unit-testable against a throwaway `Axes`.
 
 IMPORTANT (project-wide convention): nobody -- human or agent -- should
-rely on visually inspecting the PNG files this module produces via
-automated image-analysis tools. Tests in tests/test_plotting.py verify
-only structural properties (file exists, non-empty, expected element
-counts via matplotlib's own object introspection), never pixel content.
+rely on visually inspecting the PDF this module produces via automated
+image-analysis tools. Tests in tests/test_plotting.py verify only
+structural properties (each plot function runs without error and draws
+something; the combined PDF has the expected page count), never pixel
+content.
 """
 
 from __future__ import annotations
 
-import math
 from pathlib import Path
 
 import matplotlib
@@ -40,6 +46,8 @@ import matplotlib
 matplotlib.use("Agg")  # headless backend -- this tool has no GUI context
 import matplotlib.pyplot as plt
 import numpy as np
+from matplotlib.axes import Axes
+from matplotlib.backends.backend_pdf import PdfPages
 
 from .core import Point
 
@@ -57,12 +65,13 @@ def plot_fiducial_constellation(
     predicted_fiducials: list[Point],
     per_point_residuals: list[float],
     rms: float,
-    output_path: Path,
+    ax: Axes,
 ) -> None:
     """Overview plot: LMD-frame expected (measured-at-LMD) fiducial
     positions vs. instrument-frame fiducials after applying the fitted
     transform ("predicted"), with a labeled residual-vector arrow
-    (expected -> predicted) for each fiducial.
+    (expected -> predicted) for each fiducial. Drawn onto the provided
+    `ax` -- this function does not create or save a figure itself.
 
     Axes are rendered in MILLIMETERS, not micrometers -- a pure
     display-time choice (the real constellation's footprint is several mm
@@ -86,8 +95,6 @@ def plot_fiducial_constellation(
             f"same length; got {len(lmd_fiducials)}, "
             f"{len(predicted_fiducials)}, {len(per_point_residuals)}."
         )
-
-    fig, ax = plt.subplots(figsize=(7, 7))
 
     expected_xy = _xy_array(lmd_fiducials) / _MICROMETERS_PER_MILLIMETER
     predicted_xy = _xy_array(predicted_fiducials) / _MICROMETERS_PER_MILLIMETER
@@ -139,21 +146,17 @@ def plot_fiducial_constellation(
     ax.legend(loc="best", fontsize=9)
     ax.grid(True, linestyle=":", alpha=0.5)
 
-    fig.tight_layout()
-    fig.savefig(output_path, dpi=150)
-    plt.close(fig)
-
 
 def plot_residuals_vs_target_radius(
     lmd_fiducials: list[Point],
     predicted_fiducials: list[Point],
     target_radius: float,
-    output_path: Path,
+    ax: Axes,
 ) -> None:
     """Residual-vs-tolerance plot: each fiducial's residual vector
     (predicted - expected, i.e. delta-X/delta-Y) plotted relative to a
     common origin, alongside a reference circle at the operator-supplied
-    target radius.
+    target radius. Drawn onto the provided `ax`.
 
     This is a pure accuracy-vs-tolerance view, unrelated to each
     fiducial's actual physical position on the slide (unlike
@@ -183,8 +186,6 @@ def plot_residuals_vs_target_radius(
     expected_xy = _xy_array(lmd_fiducials)
     predicted_xy = _xy_array(predicted_fiducials)
     delta = predicted_xy - expected_xy
-
-    fig, ax = plt.subplots(figsize=(6, 6))
 
     circle = plt.Circle(
         (0, 0),
@@ -242,22 +243,19 @@ def plot_residuals_vs_target_radius(
 
     ax.legend(loc="upper left", fontsize=8)
 
-    fig.tight_layout()
-    fig.savefig(output_path, dpi=150)
-    plt.close(fig)
-
 
 def plot_targets_overview(
     lmd_fiducials: list[Point],
     transformed_targets: list[Point],
-    output_path: Path,
+    ax: Axes,
 ) -> None:
     """Physical-layout sanity plot: the measured LMD fiducial positions
     (NOT the transformed instrument-frame fiducials used by
     plot_fiducial_constellation) plus every transformed target/
     region-of-interest position, numbered by the order those targets
     appeared in the non-LMD instrument's own input file (1, 2, 3, ...) --
-    NOT by whatever name string that instrument file used for them.
+    NOT by whatever name string that instrument file used for them. Drawn
+    onto the provided `ax`.
 
     No residual vectors or magnitude calculations are shown for targets --
     unlike fiducials, there is no independent "expected" ground-truth
@@ -271,8 +269,6 @@ def plot_targets_overview(
     `transformed_targets` may be empty (a legitimate calibration-only run,
     per Section 3.1.1) -- in that case only the fiducials are plotted.
     """
-    fig, ax = plt.subplots(figsize=(7, 7))
-
     fid_xy = _xy_array(lmd_fiducials) / _MICROMETERS_PER_MILLIMETER
     target_xy = _xy_array(transformed_targets) / _MICROMETERS_PER_MILLIMETER
 
@@ -330,6 +326,62 @@ def plot_targets_overview(
     ax.legend(loc="best", fontsize=9)
     ax.grid(True, linestyle=":", alpha=0.5)
 
-    fig.tight_layout()
-    fig.savefig(output_path, dpi=150)
-    plt.close(fig)
+
+def save_qc_plots_pdf(
+    lmd_fiducials: list[Point],
+    predicted_fiducials: list[Point],
+    per_point_residuals: list[float],
+    rms: float,
+    target_radius: float,
+    transformed_targets: list[Point],
+    output_path: Path,
+) -> None:
+    """Combine all three Section 3.7 plots into ONE multi-page PDF (plan
+    Section 3.7's THIRD design correction -- see PROGRESS.md for the full
+    discussion). This is the single entry point `cli.py` actually calls
+    (both `lmd-register` and, per Section 3.8.1, `lmd-preview-qc`) --
+    the three individual plot functions above remain separately callable
+    (and separately unit-tested) against a throwaway `Axes`, but their own
+    file-writing responsibility was removed in favor of this shared
+    orchestrator owning the single output file.
+
+    Produces exactly 3 pages for a normal run (overview, residuals,
+    targets) or exactly 2 pages when `transformed_targets` is empty (a
+    calibration-only run, per Section 3.1.1) -- the targets-overview page
+    is informationally empty in that case and is skipped entirely, rather
+    than rendering a page with no targets on it.
+    """
+    with PdfPages(output_path) as pdf:
+        fig1, ax1 = plt.subplots(figsize=(7, 7))
+        plot_fiducial_constellation(
+            lmd_fiducials=lmd_fiducials,
+            predicted_fiducials=predicted_fiducials,
+            per_point_residuals=per_point_residuals,
+            rms=rms,
+            ax=ax1,
+        )
+        fig1.tight_layout()
+        pdf.savefig(fig1)
+        plt.close(fig1)
+
+        fig2, ax2 = plt.subplots(figsize=(6, 6))
+        plot_residuals_vs_target_radius(
+            lmd_fiducials=lmd_fiducials,
+            predicted_fiducials=predicted_fiducials,
+            target_radius=target_radius,
+            ax=ax2,
+        )
+        fig2.tight_layout()
+        pdf.savefig(fig2)
+        plt.close(fig2)
+
+        if transformed_targets:
+            fig3, ax3 = plt.subplots(figsize=(7, 7))
+            plot_targets_overview(
+                lmd_fiducials=lmd_fiducials,
+                transformed_targets=transformed_targets,
+                ax=ax3,
+            )
+            fig3.tight_layout()
+            pdf.savefig(fig3)
+            plt.close(fig3)

@@ -1,12 +1,15 @@
 """Human-readable QC report generation: Markdown document plus terminal
-summary, assembled from a QCResult and the three Section 3.7 plot images.
+summary, assembled from a QCResult and the single combined Section 3.7
+QC plots PDF.
 
 See plans/LMD_fiducial_matching_development_plan.md Section 3.8 (REVISED
-to accept a `plot_paths` dict for all three plots, plus a per-fiducial
-residual table carrying exact micrometer values deliberately omitted from
-`plot_residuals_vs_target_radius`'s own visual design -- see
-PROGRESS.md's 2026-11-06 Notes entries for the full design-review
-session that produced this revision).
+TWICE: originally to accept a `plot_paths` dict for three separate plot
+images, plus a per-fiducial residual table carrying exact micrometer
+values deliberately omitted from `plot_residuals_vs_target_radius`'s own
+visual design; THEN revised again, immediately after item 3.10's manual
+end-to-end verification, to reference a single combined multi-page PDF
+instead -- see PROGRESS.md's 2026-11-06 Notes entries for the full
+design-review session that produced both revisions).
 """
 
 from __future__ import annotations
@@ -62,21 +65,18 @@ def _format_warnings_log(qc_result: QCResult) -> str:
 
 def generate_qc_report(
     qc_result: QCResult,
-    plot_paths: dict[str, Path],
+    plots_pdf_path: Path,
     run_metadata: dict,
     extra_notes: str | None = None,
 ) -> str:
-    """Produce a Markdown QC report document (plan Section 3.8).
+    """Produce a Markdown QC report document (plan Section 3.8, REVISED --
+    see module docstring for the full PDF-combination design correction).
 
-    `plot_paths` is a dict keyed by a stable plot identifier -- expected
-    keys are `"overview"`, `"residuals"`, `"targets"` (the three Section
-    3.7 plot functions: `plot_fiducial_constellation`,
-    `plot_residuals_vs_target_radius`, `plot_targets_overview`
-    respectively) -- so this function doesn't need to know each plot
-    function's internal file-naming scheme. A missing key is tolerated
-    (that plot section is simply omitted) rather than raising, since
-    `lmd-preview-qc` (Section 3.8.1) may legitimately skip
-    `plot_targets_overview` for a zero-target calibration-only run.
+    `plots_pdf_path` is the path to the single, combined multi-page PDF
+    produced by `plotting.save_qc_plots_pdf` (Section 3.7's three plots as
+    separate pages of one file). Markdown cannot render an inline preview
+    of a multi-page PDF the way it can a `.png`, so the "Plots" section is
+    a plain text/link reference to this file rather than embedded images.
 
     `run_metadata` is a free-form dict of run-identifying information
     (input file paths, timestamps, etc.) rendered verbatim in a "Run
@@ -126,16 +126,12 @@ def generate_qc_report(
         + "\n\n"
     )
 
-    plots_section = "## Plots\n\n"
-    plot_titles = {
-        "overview": "Overview of fiducial fit",
-        "residuals": "Fiducial fit residuals vs. target radius",
-        "targets": "Measured fiducials and transformed target positions",
-    }
-    for key in ("overview", "residuals", "targets"):
-        if key in plot_paths:
-            plots_section += f"### {plot_titles[key]}\n\n"
-            plots_section += f"![{plot_titles[key]}]({plot_paths[key]})\n\n"
+    plots_section = (
+        "## Plots\n\n"
+        f"See [{plots_pdf_path.name}]({plots_pdf_path.name}) for the QC plots "
+        "(fiducial fit overview, residuals vs. target radius, and measured "
+        "fiducials and target positions, each on its own page).\n\n"
+    )
 
     warnings_section = "## Warnings\n\n" + _format_warnings_log(qc_result) + "\n\n"
 

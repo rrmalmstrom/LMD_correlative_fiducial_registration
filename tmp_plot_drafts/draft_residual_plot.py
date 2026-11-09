@@ -117,7 +117,9 @@ def plot_residuals_draft(
     ax.add_patch(circle)
 
     # Origin reference point.
-    ax.scatter([0], [0], marker="+", s=120, color="black", zorder=3, label="Origin (0,0)")
+    ax.scatter(
+        [0], [0], marker="+", s=120, color="black", zorder=3, label="Origin (0,0)"
+    )
 
     ax.scatter(
         delta[:, 0],

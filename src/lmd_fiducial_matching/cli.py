@@ -4,15 +4,16 @@
   fiducial file, the intended/etched fiducial file, and the instrument
   file, resolves correspondence, runs the required measured-vs-intended
   redundancy check, fits the affine transform, runs the full Phase 3 QC
-  suite (run_qc_checks, Section 3.6), always generates the three Section
-  3.7 plots plus a Markdown QC report (Section 3.8), and -- only if QC
-  passes -- writes the LMD output file.
+  suite (run_qc_checks, Section 3.6), always generates a combined
+  multi-page QC plots PDF (Section 3.7) plus a Markdown QC report
+  (Section 3.8), and -- only if QC passes -- writes the LMD output file.
 - preview_main(): the `lmd-preview-qc` early-checkpoint tool (Section 2.9,
   REVISED by item 3.8.1) — run while the sample is still on the non-LMD
   instrument, using the intended/etched fiducial file as a stand-in
   reference. Produces no LMD-importable output file, ever, but DOES write
-  a Markdown QC report plus plot PNGs to --output-dir, reusing the exact
-  same Section 3.1/3.2/3.7/3.8 functions the main entry point uses.
+  a Markdown QC report plus a combined multi-page QC plots PDF to
+  --output-dir, reusing the exact same Section 3.1/3.2/3.7/3.8 functions
+  the main entry point uses.
 
 This tool is only ever run interactively, by a human operator present at
 the terminal (see PROGRESS.md's "fail hard, fail fast, no overrides"
@@ -48,11 +49,7 @@ from lmd_fiducial_matching.parsers import (
     parse_palmrobo,
     select_parser,
 )
-from lmd_fiducial_matching.plotting import (
-    plot_fiducial_constellation,
-    plot_residuals_vs_target_radius,
-    plot_targets_overview,
-)
+from lmd_fiducial_matching.plotting import save_qc_plots_pdf
 from lmd_fiducial_matching.qc import (
     CheckResult,
     QCResult,
@@ -232,17 +229,17 @@ def run_registration(
       12. run_qc_checks(...) (plan Section 3.6) -- runs ALL Phase 3
           checks (3.1-3.5) and surfaces the Phase 1 correspondence
           warnings + Section 2.6 measured-vs-intended result.
-      13. plot_fiducial_constellation / plot_residuals_vs_target_radius /
-          plot_targets_overview (plan Section 3.7) -- all THREE plots are
-          ALWAYS generated (pass or fail), saved alongside output_path.
+      13. save_qc_plots_pdf (plan Section 3.7) -- all QC plots are ALWAYS
+          generated as pages of ONE combined multi-page PDF (pass or
+          fail), saved alongside output_path.
       14. generate_qc_report(...) (plan Section 3.8) -- the Markdown QC
           report is ALWAYS written (pass or fail) and also printed to the
           terminal -- its whole purpose is explaining the run's outcome,
           including WHY it failed if it did.
       15. If `qc_result.overall_passed` is False, this function raises
           RuntimeError IMMEDIATELY -- the final LMD output file is NEVER
-          written in that case (though the plots/report from steps 13-14
-          already were). There is no override of any kind (no
+          written in that case (though the plots PDF/report from steps
+          13-14 already were). There is no override of any kind (no
           `--force`-equivalent flag exists anywhere in this tool),
           consistent with the project's "fail hard, fail fast" design
           principle.
@@ -320,38 +317,26 @@ def run_registration(
         measured_vs_intended_result=comparison_result,
     )
 
-    # Plots and the Markdown QC report are ALWAYS generated (plan Sections
-    # 3.7/3.8), regardless of whether QC passed or failed -- the report's
-    # whole purpose is explaining WHY a run failed, so it must exist even
-    # when the final LMD output file is withheld below.
+    # The combined QC plots PDF and the Markdown QC report are ALWAYS
+    # generated (plan Sections 3.7/3.8), regardless of whether QC passed
+    # or failed -- the report's whole purpose is explaining WHY a run
+    # failed, so it must exist even when the final LMD output file is
+    # withheld below.
     output_path = Path(output_path)
-    plot_paths = {
-        "overview": output_path.with_name(f"{output_path.stem}_overview.png"),
-        "residuals": output_path.with_name(f"{output_path.stem}_residuals.png"),
-        "targets": output_path.with_name(f"{output_path.stem}_targets.png"),
-    }
-    plot_fiducial_constellation(
+    plots_pdf_path = output_path.with_name(f"{output_path.stem}_plots.pdf")
+    save_qc_plots_pdf(
         lmd_fiducials=lmd_fiducials,
         predicted_fiducials=transformed_fiducials,
         per_point_residuals=per_point_residuals,
         rms=rms,
-        output_path=plot_paths["overview"],
-    )
-    plot_residuals_vs_target_radius(
-        lmd_fiducials=lmd_fiducials,
-        predicted_fiducials=transformed_fiducials,
         target_radius=target_radius,
-        output_path=plot_paths["residuals"],
-    )
-    plot_targets_overview(
-        lmd_fiducials=lmd_fiducials,
         transformed_targets=transformed_targets,
-        output_path=plot_paths["targets"],
+        output_path=plots_pdf_path,
     )
 
     report_text = generate_qc_report(
         qc_result=qc_result,
-        plot_paths={key: path.name for key, path in plot_paths.items()},
+        plots_pdf_path=plots_pdf_path,
         run_metadata={
             "lmd_fiducials_path": str(lmd_fiducials_path),
             "instrument_path": str(instrument_path),
@@ -431,10 +416,10 @@ def build_preview_arg_parser() -> argparse.ArgumentParser:
     default, same as main). --target-radius is optional, default 15, must
     be positive (same validation as main). No --output -- this entry
     point produces no LMD-importable file, ever. --output-dir (ADDED for
-    item 3.8.1) is REQUIRED -- the Markdown QC report and plot PNGs this
-    entry point now produces (per Section 3.8.1's revision) need somewhere
-    to be written; consistent with this project's "no silent defaults"
-    convention, there is no default output directory.
+    item 3.8.1) is REQUIRED -- the Markdown QC report and combined QC
+    plots PDF this entry point now produces (per Section 3.8.1's revision)
+    need somewhere to be written; consistent with this project's "no
+    silent defaults" convention, there is no default output directory.
     """
     parser = argparse.ArgumentParser(
         prog="lmd-preview-qc",
@@ -474,10 +459,10 @@ def build_preview_arg_parser() -> argparse.ArgumentParser:
         required=True,
         help=(
             "Directory to write the Markdown QC report (preview_qc_report.md) "
-            "and plot PNGs (preview_overview.png, preview_residuals.png, "
-            "preview_targets.png) to. Created if it does not already exist. "
-            "No LMD-importable output file is ever produced by this entry "
-            "point -- there is nothing to cut yet."
+            "and combined multi-page QC plots PDF (preview_plots.pdf) to. "
+            "Created if it does not already exist. No LMD-importable output "
+            "file is ever produced by this entry point -- there is nothing "
+            "to cut yet."
         ),
     )
     parser.add_argument(
@@ -514,8 +499,9 @@ def run_preview_qc(
     not-yet-available freshly re-measured LMD positions. Produces NO
     LMD-importable output file, ever -- there is nothing to cut yet at
     this stage. It DOES now write a Markdown QC report
-    (`preview_qc_report.md`) and plot PNGs to `output_dir` (previously it
-    wrote no files of any kind, only returning a plain-text string).
+    (`preview_qc_report.md`) and a combined multi-page QC plots PDF
+    (`preview_plots.pdf`) to `output_dir` (previously it wrote no files
+    of any kind, only returning a plain-text string).
 
     Order of operations (plan Section 2.9, now reusing Section 3.1-3.8
     machinery directly rather than hand-rolling its own outlier/LOO-CV
@@ -539,10 +525,11 @@ def run_preview_qc(
          have yet (e.g. the measured-vs-intended comparison, Section 2.6,
          which BY DEFINITION cannot run before the LMD remount) or aren't
          meaningful outside the main registration flow).
-      5. All three Section 3.7 plots are generated (plot_targets_overview
-         skipped if there are zero targets), and `generate_qc_report`
-         (3.8) renders everything into one Markdown document, with the
-         preview-specific caveat text passed via `extra_notes`.
+      5. save_qc_plots_pdf (3.7) renders all QC plots as pages of ONE
+         combined PDF (the targets page is skipped if there are zero
+         targets), and `generate_qc_report` (3.8) renders everything into
+         one Markdown document, with the preview-specific caveat text
+         passed via `extra_notes`.
 
     Returns the report as a plain-text string (also what's printed to the
     terminal by preview_main, and written verbatim to
@@ -604,30 +591,16 @@ def run_preview_qc(
         },
     )
 
-    plot_paths = {
-        "overview": output_dir / "preview_overview.png",
-        "residuals": output_dir / "preview_residuals.png",
-    }
-    plot_fiducial_constellation(
+    plots_pdf_path = output_dir / "preview_plots.pdf"
+    save_qc_plots_pdf(
         lmd_fiducials=intended_fiducials,
         predicted_fiducials=predicted_fiducials,
         per_point_residuals=per_point_residuals_list,
         rms=rms,
-        output_path=plot_paths["overview"],
-    )
-    plot_residuals_vs_target_radius(
-        lmd_fiducials=intended_fiducials,
-        predicted_fiducials=predicted_fiducials,
         target_radius=target_radius,
-        output_path=plot_paths["residuals"],
+        transformed_targets=transformed_targets,
+        output_path=plots_pdf_path,
     )
-    if transformed_targets:
-        plot_paths["targets"] = output_dir / "preview_targets.png"
-        plot_targets_overview(
-            lmd_fiducials=intended_fiducials,
-            transformed_targets=transformed_targets,
-            output_path=plot_paths["targets"],
-        )
 
     caveat = (
         "CAVEAT: this is an ESTIMATE based on the intended/etched fiducial "
@@ -643,7 +616,7 @@ def run_preview_qc(
 
     report_text = generate_qc_report(
         qc_result=qc_result,
-        plot_paths={key: path.name for key, path in plot_paths.items()},
+        plots_pdf_path=plots_pdf_path,
         run_metadata={
             "instrument_path": str(instrument_path),
             "instrument_type": instrument_type,
@@ -660,8 +633,8 @@ def run_preview_qc(
 def preview_main(argv: list[str] | None = None) -> None:
     """Entry point for the `lmd-preview-qc` console script (plan Section
     2.9/3.8.1). Produces no LMD output file -- writes a Markdown QC report
-    + plot PNGs to --output-dir, and prints the same report to the
-    terminal.
+    + a combined multi-page QC plots PDF to --output-dir, and prints the
+    same report to the terminal.
     """
     parser = build_preview_arg_parser()
     args = parser.parse_args(argv)

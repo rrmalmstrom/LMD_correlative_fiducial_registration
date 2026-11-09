@@ -11,3 +11,7 @@ dependencies:
   - pytest
   - black
   - pip
+  - pypdf  # test-only: used by test_plotting.py to verify PDF page counts
+           # (matplotlib's own PdfPages, used in production code, needs no
+           # extra dependency to WRITE PDFs -- pypdf is only needed to READ
+           # a PDF's structure/page-count back for test assertions).

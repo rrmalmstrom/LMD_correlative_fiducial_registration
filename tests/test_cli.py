@@ -595,9 +595,11 @@ def test_run_registration_writes_output_when_qc_passes(tmp_path):
 def test_run_registration_always_produces_plots_and_qc_report(tmp_path):
     """Per plan Section 3.7 ("always generate this plot for every run")
     and Section 3.8 ("write this to a .md file alongside the CLI's output
-    CSV"), run_registration must produce all three plot PNGs plus a
-    Markdown QC report file, in addition to the LMD output file, on a
-    normal passing run.
+    CSV"), run_registration must produce the combined QC plots PDF (REVISED
+    -- a single multi-page PDF replacing the earlier three separate PNG
+    files, per Section 3.7's third design correction) plus a Markdown QC
+    report file, in addition to the LMD output file, on a normal passing
+    run.
     """
     lmd_fiducials_path = FIXTURES_DIR / "palmrobo_matching_generic_instrument.txt"
     intended_fiducials_path = tmp_path / "intended.txt"
@@ -619,20 +621,18 @@ def test_run_registration_always_produces_plots_and_qc_report(tmp_path):
 
     assert output_path.exists()
     report_path = tmp_path / "output_qc_report.md"
-    overview_path = tmp_path / "output_overview.png"
-    residuals_path = tmp_path / "output_residuals.png"
-    targets_path = tmp_path / "output_targets.png"
+    plots_pdf_path = tmp_path / "output_plots.pdf"
 
     assert report_path.exists()
-    assert overview_path.exists() and overview_path.stat().st_size > 0
-    assert residuals_path.exists() and residuals_path.stat().st_size > 0
-    assert targets_path.exists() and targets_path.stat().st_size > 0
+    assert plots_pdf_path.exists() and plots_pdf_path.stat().st_size > 0
+
+    from pypdf import PdfReader
+
+    assert len(PdfReader(str(plots_pdf_path)).pages) == 3
 
     report_text = report_path.read_text()
     assert "PASS" in report_text
-    assert "output_overview.png" in report_text
-    assert "output_residuals.png" in report_text
-    assert "output_targets.png" in report_text
+    assert "output_plots.pdf" in report_text
 
 
 def test_run_registration_produces_qc_report_even_when_qc_fails(tmp_path):
@@ -856,9 +856,12 @@ def test_run_preview_qc_warns_on_high_loo_cv_with_no_outlier(tmp_path):
 def test_run_preview_qc_produces_no_lmd_output_file(tmp_path):
     """This entry point produces NO LMD output file -- there is nothing
     to cut yet (plan Section 2.9) -- but, per item 3.8.1, it DOES now
-    produce a Markdown QC report and plot PNGs in `output_dir` (previously
-    it wrote no files of any kind). Uses the matching fixture pair (2.8's
-    identity-transform scenario) so correspondence resolves cleanly.
+    produce a Markdown QC report and a combined QC plots PDF (REVISED --
+    a single multi-page PDF replacing the earlier three separate PNG
+    files, per Section 3.7's third design correction) in `output_dir`
+    (previously it wrote no files of any kind). Uses the matching fixture
+    pair (2.8's identity-transform scenario) so correspondence resolves
+    cleanly.
     """
     intended_fiducials_path = FIXTURES_DIR / "palmrobo_matching_generic_instrument.txt"
     instrument_path = FIXTURES_DIR / "generic_instrument.csv"
@@ -880,12 +883,12 @@ def test_run_preview_qc_produces_no_lmd_output_file(tmp_path):
     all_written_files = list(output_dir.iterdir())
     assert not any(f.suffix == ".txt" for f in all_written_files)
 
-    # But the QC artifacts (report + plots) ARE produced, in output_dir.
+    # But the QC artifacts (report + the combined plots PDF) ARE produced,
+    # in output_dir.
     report_path = output_dir / "preview_qc_report.md"
     assert report_path.exists()
-    assert (output_dir / "preview_overview.png").exists()
-    assert (output_dir / "preview_residuals.png").exists()
-    assert (output_dir / "preview_targets.png").exists()
+    plots_pdf_path = output_dir / "preview_plots.pdf"
+    assert plots_pdf_path.exists() and plots_pdf_path.stat().st_size > 0
 
 
 def test_run_preview_qc_report_includes_caveat_text(tmp_path):
@@ -915,9 +918,13 @@ def test_run_preview_qc_report_includes_caveat_text(tmp_path):
 
 
 def test_run_preview_qc_skips_targets_plot_when_no_targets(tmp_path):
-    """plot_targets_overview is skipped (per Section 3.8.1) when the
-    preview instrument file has zero targets (a calibration-only run, per
-    Section 3.1.1) -- there is nothing meaningful to plot.
+    """The targets-overview page is skipped (per Section 3.8.1 / 3.7's PDF
+    design) when the preview instrument file has zero targets (a
+    calibration-only run, per Section 3.1.1) -- there is nothing
+    meaningful to plot. REVISED: this is now a PAGE COUNT check on the
+    single combined PDF (2 pages instead of 3), not a per-file existence
+    check, since the three plots are now pages of one file rather than
+    three separate files.
     """
     intended_fiducials_path = FIXTURES_DIR / "palmrobo_fiducials_only.txt"
     # Instrument file with ONLY 5 fiducial rows, no targets.
@@ -939,9 +946,12 @@ def test_run_preview_qc_skips_targets_plot_when_no_targets(tmp_path):
         prompt_fn=lambda message: True,
     )
 
-    assert (output_dir / "preview_overview.png").exists()
-    assert (output_dir / "preview_residuals.png").exists()
-    assert not (output_dir / "preview_targets.png").exists()
+    plots_pdf_path = output_dir / "preview_plots.pdf"
+    assert plots_pdf_path.exists()
+
+    from pypdf import PdfReader
+
+    assert len(PdfReader(str(plots_pdf_path)).pages) == 2
 
 
 def test_run_preview_qc_terminal_summary_matches_returned_report(tmp_path, capsys):

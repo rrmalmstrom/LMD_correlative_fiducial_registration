@@ -1048,14 +1048,26 @@ of the above. NEXT: Phase 2, starting with item 2.1 (YAML config module))
       integration scenario still works now that QC actually runs). Full
       suite: 205/205 passing; `black .` reported no changes needed on the
       final pass.
-- [x] 3.7 Matplotlib QC plots (REVISED to THREE plot functions, designed
-      interactively via draft PNGs in tmp_plot_drafts/ before any
-      plotting.py code was written -- see the dated Notes entries below
-      for the full design session AND the implementation session).
-      IMPLEMENTED (2026-11-06), 7/7 new tests passing in
-      tests/test_plotting.py: (1) `plot_fiducial_constellation` (overview,
-      mm axes, expected-vs-predicted fiducials + residual arrows, fixed
-      production title "Overview of fiducial fit"); (2)
+- [x] 3.7 Matplotlib QC plots (REVISED TWICE: first to THREE plot
+      functions, designed interactively via draft PNGs in
+      tmp_plot_drafts/ before any plotting.py code was written; SECOND
+      REVISION, 2026-11-09, combines all three plots into ONE multi-page
+      PDF instead of three separate PNG files -- see the dated Notes
+      entries below for both design sessions AND both implementation
+      sessions). CURRENT design (post-second-revision): each plot
+      function (`plot_fiducial_constellation`,
+      `plot_residuals_vs_target_radius`, `plot_targets_overview`) now
+      takes an `ax: Axes` parameter and draws onto a caller-provided
+      Axes instead of saving its own file; a new orchestrator
+      `save_qc_plots_pdf(...)` creates ONE `matplotlib.backends.
+      backend_pdf.PdfPages` file with 3 pages (2 if there are zero
+      targets, skipping `plot_targets_overview`'s page). 9/9 tests
+      passing in tests/test_plotting.py, including 2 new PDF-page-count
+      tests using `pypdf.PdfReader` (new test-only dependency, added to
+      environment.yml). Plot semantics unchanged from the first revision:
+      (1) `plot_fiducial_constellation` (overview, mm axes,
+      expected-vs-predicted fiducials + residual arrows, fixed production
+      title "Overview of fiducial fit"); (2)
       `plot_residuals_vs_target_radius` (ΔX/ΔY in µm relative to origin,
       target-radius reference circle, fiducial-name-only labels, no
       numeric magnitudes on the plot itself -- those go in the 3.8 report
@@ -1063,22 +1075,30 @@ of the above. NEXT: Phase 2, starting with item 2.1 (YAML config module))
       LMD fiducials labeled m0-m4, plus transformed target/ROI points
       numbered 1,2,3... by instrument-file order, numbers rendered INSIDE
       each marker, no residuals for targets).
-- [x] 3.8 Markdown QC report generator (REVISED -- embeds all 3 plots
-      from 3.7 above, plus a per-fiducial residual table carrying the
-      exact µm values deliberately omitted from plot #2). IMPLEMENTED
-      (2026-11-06): `generate_qc_report(qc_result, plot_paths, run_metadata)
-      -> str` in reporting.py; WIRED into `run_registration` (cli.py),
-      which now always generates all 3 plots + writes/prints the Markdown
-      report, pass or fail, before the QC-gate raise.
+- [x] 3.8 Markdown QC report generator (REVISED TWICE: first to embed all
+      3 plots from 3.7 above plus a per-fiducial residual table carrying
+      the exact µm values deliberately omitted from plot #2; SECOND
+      REVISION, 2026-11-09, replaces the embedded-images "Plots" section
+      with a plain text link to the new combined PDF, since Markdown
+      cannot preview a multi-page PDF inline). CURRENT design:
+      `generate_qc_report(qc_result, plots_pdf_path, run_metadata) -> str`
+      in reporting.py, taking a single `plots_pdf_path: Path` instead of
+      a `plot_paths: dict[str, Path]`; WIRED into `run_registration`
+      (cli.py), which now always generates the combined plots PDF +
+      writes/prints the Markdown report, pass or fail, before the QC-gate
+      raise.
 - [x] 3.8.1 Upgrade `lmd-preview-qc` to use the new Markdown/plot reporting
-      (IMPLEMENTED 2026-11-06 -- see the dated Notes entry below for the
-      full design discussion and the new `--output-dir` argument). Section
+      (IMPLEMENTED 2026-11-06, updated again 2026-11-09 for the PDF
+      revision above -- see the dated Notes entries below for the full
+      design discussions and the new `--output-dir` argument). Section
       2.9's own text always said the preview report should use "the same
       Markdown/terminal format as the main QC report (3.8)," but this
       couldn't be built during Phase 2 since reporting.py/plotting.py
       didn't exist yet. `run_preview_qc` now builds a minimal `QCResult`
       from `check_residuals`+`check_loo_cv` and renders it through
-      `generate_qc_report` + all 3 Section 3.7 plot functions.
+      `generate_qc_report` + `save_qc_plots_pdf` (producing
+      `preview_plots.pdf`, 2 or 3 pages depending on whether targets
+      exist).
 - [x] 3.9 Phase 3 integration tests (DONE, 2026-11-06 -- SCOPE CLARIFIED
       via direct user discussion before any test was written; see the
       dated Notes entries below for the full discussion). Of the plan's
@@ -1097,7 +1117,19 @@ of the above. NEXT: Phase 2, starting with item 2.1 (YAML config module))
       `test_run_registration_out_of_bounds_decline_raises_no_output`
       (added earlier the same session, alongside the `check_bounds`
       warn-and-ask redesign these tests exercise). Full suite: 234/234.
-- [ ] 3.10 Final consolidation
+- [x] 3.10 Final consolidation (DONE, 2026-11-09 -- see the dated Notes
+      entry below for the full session, including the mid-session PDF
+      design-change detour described in the 3.7/3.8 revisions above).
+      Full `pytest` suite: 236/236 passing. `black --check .`: clean, 21
+      files unchanged. Manual end-to-end verification run via the real
+      installed `lmd-register` and `lmd-preview-qc` console scripts
+      (not just direct Python function calls) against files placed in
+      examples/manual_3_10_check/ (a Finder-accessible, git-tracked
+      location, not /tmp): confirmed `output_plots.pdf` (3 pages) +
+      `output_qc_report.md` (linking to it) + a valid LMD-importable
+      `output.txt`, and separately `preview_plots.pdf` (3 pages) +
+      `preview_qc_report.md` for the preview entry point. This completes
+      the plan's Section 4.4 item 3.10 exit criteria.
 
 ## Notes / decisions made during implementation
 - scikit-image pinned to >=0.26 in environment.yml because
@@ -3450,3 +3482,128 @@ of the above. NEXT: Phase 2, starting with item 2.1 (YAML config module))
   (THREE, per the revised Section 3.7) plots and a quantified accuracy
   estimate. This is the final gate before Phases 1-3 of the plan are
   considered complete in full.
+- **2026-11-09 -- item 3.10 (final consolidation) session, including a
+  mid-session design change: the three separate Section 3.7 plot PNGs
+  are now combined into ONE multi-page PDF.** Started 3.10 per plan:
+  full `pytest` (234/234 green at the start of the session) and
+  `black --check .` (found exactly one file needing reformatting --
+  `tmp_plot_drafts/draft_residual_plot.py`, a scratch design-session
+  script, not shipped code; reformatted after explicit user approval).
+  Then ran a REAL manual end-to-end check using the actually-installed
+  `lmd-register` console script (not a direct Python function call) --
+  per the plan's own 3.10 intent of confirming the real CLI entry point
+  works, not just its underlying function.
+
+  **User feedback on the manual check's output artifacts prompted a new,
+  unplanned design discussion** (not something the agent initiated):
+  reviewing the three separate PNG files plus the Markdown report, the
+  user asked for them to be combined into a single multi-page PDF file
+  instead -- one file, one page per plot, replacing the PNGs entirely
+  (not adding the PDF alongside them). Clarified via direct discussion,
+  confirmed before any code was touched:
+    - The PDF REPLACES the three PNGs; `plotting.py`'s public API changes
+      from three `..._path: Path`-returning/saving functions to three
+      functions taking a caller-provided `ax: Axes` (so they can each
+      draw onto one page of a shared multi-page figure), plus a new
+      orchestrator `save_qc_plots_pdf(...)` that creates the PDF itself.
+    - The Markdown report's "Plots" section becomes a plain text link
+      to the PDF's filename (`[output_plots.pdf](output_plots.pdf)`),
+      not embedded images -- Markdown renderers cannot preview a
+      multi-page PDF inline the way they can a single PNG, so embedding
+      doesn't make sense anymore.
+    - `lmd-preview-qc` (3.8.1) gets the same treatment: `preview_plots.pdf`
+      with 2 or 3 pages depending on whether targets exist, replacing its
+      three separate preview_*.png files.
+    - Per this session's standing instruction ("update the plan
+      documentation first... in case implementation stalls"), the plan
+      document's Sections 3.7 and 3.8 were rewritten to describe this
+      PDF-based design BEFORE any implementation code was touched.
+
+  **Implementation, TDD throughout:**
+    - `environment.yml`: added `pypdf` as a new dependency, documented
+      inline as test-only (needed to READ a PDF's page count back for
+      test assertions; matplotlib's own `PdfPages`, used in production
+      code, needs no extra dependency to WRITE PDFs). Installed via
+      `conda install -c conda-forge pypdf`.
+    - `plotting.py`: all three plot functions rewritten to accept
+      `ax: Axes` and draw onto it (no longer save their own files); new
+      `save_qc_plots_pdf(lmd_fiducials, predicted_fiducials,
+      per_point_residuals, rms, target_radius, transformed_targets,
+      output_path)` orchestrator opens one `PdfPages`, creates one
+      figure+Axes per page, calls the corresponding plot function, saves
+      the page, and closes the figure -- skipping the third page
+      entirely when `transformed_targets` is empty (mirroring the
+      existing zero-targets behavior). `tests/test_plotting.py` rewritten
+      to match: each plot-function test now builds its own `fig, ax` and
+      asserts something was drawn via `ax.collections`/`ax.patches`; two
+      new tests use `pypdf.PdfReader` to assert the combined PDF has
+      exactly 3 pages (normal run) or 2 pages (zero targets). 9/9 passing.
+    - `reporting.py`: `generate_qc_report` signature changed from
+      `plot_paths: dict[str, Path]` to `plots_pdf_path: Path`; the
+      "Plots" section rewritten to a one-line text link as described
+      above. `tests/test_reporting.py` updated to match (single
+      `_plots_pdf_path(tmp_path)` helper replacing the old
+      `_plot_paths(tmp_path)` dict helper). 5/5 passing.
+    - `cli.py`: `run_registration` now computes a single
+      `plots_pdf_path = output_path.with_name(f"{output_path.stem}_plots.pdf")`,
+      calls `save_qc_plots_pdf(...)` once, and passes `plots_pdf_path`
+      into `generate_qc_report`. `run_preview_qc` does the same with
+      `preview_plots.pdf` under `output_dir`. All module/function
+      docstrings referencing "three plots"/"plot PNGs" throughout the
+      file (module header, `run_registration`, `build_preview_arg_parser`,
+      `run_preview_qc`, `preview_main`) were swept and rewritten to
+      describe the combined-PDF design instead, confirmed via a
+      `search_files` pass for any remaining stale "PNG"/"three plots"
+      references (none found afterward).
+    - `tests/test_cli.py`: the 3 tests that directly asserted on the old
+      three-PNG filenames were rewritten to check for the new PDF
+      (`output_plots.pdf`/`preview_plots.pdf`) and its page count via
+      `pypdf.PdfReader`, including the zero-targets case (2 pages instead
+      of 3). Tests that only assert NO output was produced at all (e.g.
+      the declined-prompt/hard-fail scenarios) were left as-is since
+      "no PNG exists" and "no PDF exists" are both still valid checks of
+      "nothing was written."
+
+  **Full suite after all of the above: 236/236 passing.
+  `black --check .`: clean, 21 files unchanged.**
+
+  **Manual end-to-end re-verification with the NEW PDF design**, again
+  via the real installed console scripts (not direct function calls),
+  using files placed in `examples/manual_3_10_check/` (a Finder-
+  accessible, git-tracked project location -- NOT `/tmp`, per this
+  session's explicit, repeatedly-emphasized requirement that any file
+  the human operator needs to review directly must be reachable through
+  Finder/the GUI, not a hidden system path):
+    - A real instrument CSV was generated by applying a known affine
+      transform's inverse to the real m0-m4 fiducial positions from
+      `tests/fixtures/palmrobo_fiducials_only.txt` (reused directly as
+      both the LMD-fiducials and intended-fiducials input, for a clean,
+      trivially-passing measured-vs-intended check) plus two target
+      points -- mirroring the construction already used in
+      `test_run_registration_end_to_end_produces_valid_output`. (An
+      initial attempt reusing `tests/fixtures/generic_instrument.csv`
+      verbatim correctly hard-failed with "ambiguous correspondence,"
+      since that fixture's coordinates have no real geometric
+      relationship to these particular fiducials -- expected behavior,
+      not a bug, since that fixture was designed for a different test's
+      own synthetic reference positions.)
+    - `lmd-register` run: QC passed; `output_plots.pdf` confirmed to have
+      exactly 3 pages via `pypdf.PdfReader`; `output_qc_report.md`
+      confirmed to contain the text link to the PDF; `output.txt`
+      confirmed to be a valid LMD-importable file with 5 transformed
+      fiducials + 2 transformed targets.
+    - `lmd-preview-qc` run against the same files: also produced a
+      3-page `preview_plots.pdf` and a `preview_qc_report.md` linking
+      to it, confirming the same combined-PDF design works through this
+      second entry point too.
+
+  **THIS COMPLETES ITEM 3.10, AND WITH IT PHASES 1-3 OF THE PLAN IN
+  FULL.** All of Section 4.4's exit criteria are jointly met: a tested
+  core library (Phase 1); a working end-to-end CLI ingesting an LMD
+  fiducial file + one instrument file + a required intended-fiducial
+  file and emitting a validly-structured LMD output file (Phase 2); and
+  a QC layer (Phase 3) that blocks or prominently warns on failure,
+  always producing a human-readable Markdown report with a combined
+  multi-page QC plots PDF and a quantified accuracy estimate -- verified
+  both by the full automated test suite (236/236) and by two independent
+  manual end-to-end runs of the real installed console scripts.

@@ -1,7 +1,9 @@
-"""Tests for reporting.py (plan Section 3.8, REVISED to accept a
-`plot_paths` dict for all three Section 3.7 plots plus a per-fiducial
-residual table -- see PROGRESS.md's 2026-11-06 Notes entries for the full
-design-review session that produced this revision).
+"""Tests for reporting.py (plan Section 3.8, REVISED TWICE: originally to
+accept a `plot_paths` dict for all three Section 3.7 plots plus a
+per-fiducial residual table, THEN revised again to reference a single
+combined multi-page PDF instead of three separate images -- see
+PROGRESS.md's 2026-11-06 Notes entries for the full design-review session
+that produced both revisions).
 """
 
 from __future__ import annotations
@@ -95,15 +97,11 @@ def _mixed_qc_result() -> QCResult:
     )
 
 
-def _plot_paths(tmp_path: Path) -> dict:
-    # The plots don't need to actually exist on disk for these tests --
-    # generate_qc_report only needs the PATHS to embed as Markdown image
-    # links; it doesn't open/validate the image files themselves.
-    return {
-        "overview": tmp_path / "overview.png",
-        "residuals": tmp_path / "residuals.png",
-        "targets": tmp_path / "targets.png",
-    }
+def _plots_pdf_path(tmp_path: Path) -> Path:
+    # The PDF doesn't need to actually exist on disk for these tests --
+    # generate_qc_report only needs the PATH to reference as a Markdown
+    # link; it doesn't open/validate the PDF file itself.
+    return tmp_path / "output_plots.pdf"
 
 
 def test_generate_qc_report_all_pass_contains_expected_sections(tmp_path):
@@ -112,7 +110,7 @@ def test_generate_qc_report_all_pass_contains_expected_sections(tmp_path):
     qc_result = _all_pass_qc_result()
     report = generate_qc_report(
         qc_result=qc_result,
-        plot_paths=_plot_paths(tmp_path),
+        plots_pdf_path=_plots_pdf_path(tmp_path),
         run_metadata={"lmd_fiducials_path": "lmd.txt", "instrument_path": "inst.csv"},
     )
 
@@ -122,10 +120,10 @@ def test_generate_qc_report_all_pass_contains_expected_sections(tmp_path):
     # Quantified accuracy estimate, both keys.
     assert "2.1" in report
     assert "3.4" in report
-    # Embedded plot references.
-    assert "overview.png" in report
-    assert "residuals.png" in report
-    assert "targets.png" in report
+    # Reference to the single combined PDF (REVISED -- no more three
+    # separate embedded images, see plan Section 3.8's second design
+    # correction).
+    assert "output_plots.pdf" in report
     # Per-fiducial residual table.
     assert "m0" in report and "m1" in report and "m2" in report
     # Run metadata.
@@ -139,7 +137,7 @@ def test_generate_qc_report_mixed_contains_fail_banner_and_check_messages(tmp_pa
     qc_result = _mixed_qc_result()
     report = generate_qc_report(
         qc_result=qc_result,
-        plot_paths=_plot_paths(tmp_path),
+        plots_pdf_path=_plots_pdf_path(tmp_path),
         run_metadata={},
     )
 
@@ -157,7 +155,7 @@ def test_generate_qc_report_per_check_table_lists_severity_and_passed(tmp_path):
     qc_result = _all_pass_qc_result()
     report = generate_qc_report(
         qc_result=qc_result,
-        plot_paths=_plot_paths(tmp_path),
+        plots_pdf_path=_plots_pdf_path(tmp_path),
         run_metadata={},
     )
 
@@ -179,7 +177,7 @@ def test_generate_qc_report_includes_extra_notes_when_provided(tmp_path):
     qc_result = _all_pass_qc_result()
     report = generate_qc_report(
         qc_result=qc_result,
-        plot_paths=_plot_paths(tmp_path),
+        plots_pdf_path=_plots_pdf_path(tmp_path),
         run_metadata={},
         extra_notes="CAVEAT: this is a preview estimate, not final.",
     )
@@ -192,7 +190,7 @@ def test_generate_qc_report_omits_notes_section_when_not_provided(tmp_path):
     qc_result = _all_pass_qc_result()
     report = generate_qc_report(
         qc_result=qc_result,
-        plot_paths=_plot_paths(tmp_path),
+        plots_pdf_path=_plots_pdf_path(tmp_path),
         run_metadata={},
     )
     assert "CAVEAT" not in report
