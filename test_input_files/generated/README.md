@@ -195,29 +195,70 @@ function in the generation script so it's auditable and reversible:
   fiducials but DIFFERENT sub-mark coordinates for each one (a cross
   mark vs. a circle mark etched near — but not exactly on — the same
   physical point). Comparing registration residuals between a
-  cross-center file and a circle-center file (same slide, same
-  objective) tests whether one marking style is intrinsically more
-  precise/repeatable than the other.
-- **Objective axis (10X vs. 40X vs. 63X)**: for a given slide position
-  and pattern, these files use the SAME mark type but made/measured
-  under different microscope objectives. Comparing residuals across
-  these tests whether a particular objective's mark-making precision is
-  better or worse.
+  cross-center file and a circle-center file **of the same etching
+  objective** (see the IMPORTANT correction immediately below — NOT
+  against a reference of a different objective) tests whether one
+  marking style is intrinsically more precise/repeatable than the other.
+- **Objective axis (10X vs. 40X vs. 63X)**: **IMPORTANT, corrected
+  understanding (see "Findings from the first analysis pass" below) —
+  "10X"/"40X"/"63X" in a mark's name denotes which objective was used to
+  *etch* that specific physical dot, not which objective was used to
+  *measure/image* it during a later re-export.** At every fiducial, the
+  three objective-labeled marks of a given pattern are three SEPARATE,
+  PHYSICALLY DISTINCT etched dots, offset from each other by a real,
+  substantial amount (tens to hundreds of micrometers — see below), not
+  the same dot measured three different ways. Comparing an
+  other-instrument file's `_10X`/`_63X`-labeled fiducials against a
+  `_40X` reference of the SAME pattern and SAME slide position (e.g. a
+  slidepos1 `_10X` file against the slidepos1 `_40X` reference) does
+  **not** measure registration precision at all — both files are built
+  from the exact same source rows for a DIFFERENT etched dot than the
+  reference, so the "residual" obtained is actually the fixed physical
+  distance between the two etched dots, already fully characterized by
+  the Comment-column name alone. The genuine, informative
+  objective-axis comparison requires matching BOTH pattern AND objective
+  between the other-instrument file and its reference (e.g. a slidepos3
+  `circle_center_63X` file against the slidepos1
+  `lmd_fiducials_slidepos1_circle_center_63X.txt` reference) — this
+  isolates real slide-repositioning/remeasurement variability at a given
+  objective, which is the quantity actually worth comparing across 10X,
+  40X, and 63X. The TRUE measuring-objective-precision question (does
+  imaging the SAME physical mark with a different instrument objective
+  change the result) is NOT testable from the fiducial files in this
+  dataset at all — see the ROI-measuring-objective axis below, which is
+  the one place this dataset actually holds a physical mark fixed and
+  varies only which objective was used to locate it.
 - **ROI-measuring-objective axis (roi10x vs. roi63x, slide position 1
   only)**: these two variants use IDENTICAL fiducial coordinates (same
   file) but DIFFERENT target/ROI coordinates (the same 4 physical ROIs,
   each measured once at 10x and once at 63x). Comparing the registered
   target positions between these two tests whether the objective used to
   locate a target on the non-LMD instrument affects how precisely it can
-  be registered.
+  be registered. **This is the dataset's only genuine
+  measuring-objective-precision comparison** — unlike the fiducial
+  objective axis above, which actually encodes which objective
+  ETCHED a given mark, not which objective measured it.
 - **Slide-position axis (slidepos1 vs. slidepos2 vs. slidepos3)**: these
   use physically different fiducial AND target coordinates (the slide
   was literally remounted between measurements), so differences here
   reflect real stage-repositioning/mounting repeatability, not marking
-  precision — slidepos1-vs-slidepos1 registration is expected to be
-  near-perfect (same mounting), slidepos2 tests recovery of a real
-  rotation+translation, and slidepos3 additionally tests recovery of a
-  reflection (mirrored + rotated 180°).
+  precision. **IMPORTANT, corrected understanding**: slidepos1-vs-
+  slidepos1 registration (any other-instrument file at a given pattern+
+  objective, compared against the matching slidepos1 reference of that
+  SAME pattern+objective) is not merely "expected to be near-perfect" —
+  it is a **trivial self-comparison** (residual ≈ 0 to floating-point
+  precision), since `scripts/generate_test_subsets.py` builds both roles
+  from the exact same underlying source rows for a given (pattern,
+  objective) combination; it carries no independent information and
+  should not be read as a precision result. The genuinely informative
+  slide-position comparisons are slidepos2-vs-slidepos1 (tests recovery
+  of a real rotation+translation) and slidepos3-vs-slidepos1 (additionally
+  tests recovery of a reflection, mirrored + rotated 180°) — both are
+  real, independent remeasurements of the same physical etched marks
+  after genuine remounting, and (per the objective-axis correction above)
+  must be compared against a reference matching BOTH pattern AND
+  objective to isolate genuine repositioning/remeasurement variability
+  from the fixed inter-objective etching offset.
 - **Mislabeled-row variants (slidepos3 circle_center_63X, variant A vs.
   B)**: these differ in EXACTLY ONE fiducial's coordinates (M3) — every
   other fiducial and every ROI row is byte-for-byte identical between
@@ -225,12 +266,264 @@ function in the generation script so it's auditable and reversible:
   variant B through the pipeline is attributable entirely to which of
   the two candidate M3 readings is used.
 
+## Findings from the first analysis pass (lmd-preview-qc batch run)
+
+A first analysis pass was run against all 21 "other-instrument" files via
+`scripts/run_preview_qc_batch.py` (results under
+`test_input_files/generated_qc_runs/`, gitignored — regenerate by running
+the script). This section documents what was learned, including two real
+corrections to the test design made mid-analysis after direct review —
+preserved here so the reasoning isn't lost, not just the final numbers.
+
+**IMPORTANT CAVEAT, applying to every number below**: this is an
+IDEALIZED real-world test. All of this data comes from the SAME physical
+slide, re-measured by the SAME technician who originally created the
+fiducials, on LMD-class measurement equipment — not a genuine different
+non-LMD instrument. Any variability reported here reflects minimal,
+best-case same-technician/same-equipment measurement + repositioning
+noise, NOT the real-world cross-instrument/cross-operator variability
+this tool is ultimately designed to handle (which has not yet been
+characterized).
+
+### Correction 1 — "objective" in a fiducial's name means ETCHING objective, not MEASURING objective
+
+The first analysis attempt scored every other-instrument file against a
+single circle_center_40X reference, then against a same-pattern-but-
+always-40X reference, before realizing (via `scripts/
+analyze_etching_mark_scatter.py`, which measures the raw pairwise
+distances between the `_10X`/`_40X`/`_63X`-labeled marks of the SAME
+pattern at each fiducial directly from the source files) that these are
+three separate, physically distinct etched dots, not one dot imaged three
+ways. The offsets are real and substantial: **145–458 µm** between
+objective-label pairs, consistent to within ~1 µm between slide position
+1 and slide position 3 at every fiducial (confirming these are fixed
+properties of the physical slide, invariant to remounting/rotation/
+mirroring, as expected for distances between points on the same rigid
+body). `cross_center` marks showed much tighter consistency ACROSS the 5
+fiducials (stdev 0.77–2.78 µm around the mean) than `circle_center` marks
+(stdev 22–48 µm) — meaning the cross pattern's inter-objective offset
+behaves almost like one uniform shift of the whole constellation, while
+the circle pattern's offset varies independently fiducial-to-fiducial.
+
+A follow-up, direct computation of the (dx, dy) offset vector from each
+`cross_center` mark to its same-fiducial, same-objective `circle_center`
+mark (`scripts/analyze_cross_circle_offset_direction.py`), confirmed
+visually first via `scripts/plot_etching_mark_positions.py`, found an
+exceptionally clean geometric pattern at slide position 1: the circle
+mark sits in a CONSISTENT compass direction relative to the cross mark at
+a given fiducial, across all three etching objectives — directly North of
+the cross at M0 and M1, directly South at M3, directly West at M2, and
+directly East at M4 — with the offset MAGNITUDE shrinking monotonically
+from 10X (largest) to 40X to 63X (smallest) at every single fiducial.
+This points at a specific, physically plausible mechanism (e.g. a
+field-position-dependent or lens-distortion-like offset in the etching
+tool that scales with objective magnification) rather than unexplained
+random imprecision, and is worth raising directly with the technician who
+performed the etching.
+
+**Practical consequence**: comparing an other-instrument file's `_10X` or
+`_63X` fiducials against a `_40X` reference (as the first two analysis
+passes did) does not measure registration precision — it just re-measures
+this same fixed inter-objective etching offset through the affine-fit
+machinery. The dataset's genuine measuring-objective-precision question
+is only answerable via the ROI-measuring-objective axis (roi10x/roi63x),
+not the fiducial files.
+
+### Correction 2 — slidepos1-vs-slidepos1 comparisons are trivial, not a precision result
+
+A second, independent issue was caught before final numbers were
+reported: comparing a slidepos1 other-instrument file against the
+slidepos1 reference of the SAME pattern+objective is NOT an independent
+measurement at all — both are built from the identical source coordinates
+by `scripts/generate_test_subsets.py`. The corrected analysis
+(`--reference-mode matched-pattern-objective` in
+`scripts/run_preview_qc_batch.py`, matching BOTH pattern and objective,
+not pattern alone) flags every such row as `is_trivial_self_comparison`
+and correctly reports residual ≈ 0 for all 12 of them — expected, not a
+real finding.
+
+### Follow-up on the mislabeled-row variants — LOO-CV suggests M3 itself may be the problem
+
+A direct question raised during review: both variant A and variant B
+showed elevated full-fit RMS relative to the other, cleaner circle_center
+comparisons (2.64–3.43 µm vs. ~0.83–0.96 µm for circle_center at 10X/40X)
+— does this point toward the two candidate "M3_line_1_63X" rows actually
+being LINE-alignment marks (a different mark type near the circle/cross
+marks, not analyzed elsewhere in this dataset) rather than the true
+missing circle_center_63X reading?
+
+A naive per-fiducial full-fit-residual breakdown does NOT show M3 as a
+clear outlier — every one of the 5 fiducials' residuals is elevated by a
+similar proportion in variant A vs. variant B (not M3 specifically). This
+is NOT actually evidence against M3 being the problem, though — it is the
+EXPECTED signature of any single bad point contaminating a full-fit
+affine transform (the same structural finding already documented
+elsewhere in this project's own history, see `src/lmd_fiducial_matching/qc.py`'s
+module docstring and PROGRESS.md's `find_residual_outlier` redesign
+entry): a bad point still participates in fitting the one shared
+transform, smearing its error across every point's residual rather than
+staying isolated on its own.
+
+`leave_one_out_cv` (run via `scripts/investigate_variantA_B_outlier.py`)
+gives a more informative picture: in BOTH variants, **M3 has the single
+largest LOO-CV error** (14.25 µm in variant A, 10.85 µm in variant B),
+with M1 and M4 close behind (11–14 µm), while M0 and M2 are much cleaner
+(2.7–4.6 µm). `find_residual_outlier` itself reports no DECISIVE single
+outlier for either variant (consistent with this detector's own
+documented blind spot when background noise is elevated on multiple
+points, not just one). This pattern is SUGGESTIVE of M3 being a genuinely
+mismatched/wrong point (if M3's true position is wrong, held-out folds
+that predict it from the other 4 good points would show exactly this:
+elevated error concentrated on M3 itself), but the asymmetric spread to
+M1/M4 specifically (not M0/M2) means this is not fully conclusive by
+itself — it may reflect some additional geometric sensitivity in the
+constellation rather than a single, cleanly-isolated contaminant. Worth
+raising directly with the technician as a real possibility (the two
+candidate rows may indeed be line-alignment marks, not circle_center),
+not treated as definitively resolved by this analysis alone.
+
+### Corrected, final precision numbers (full-fit RMS, matched pattern+objective)
+
+With both corrections applied, the genuinely informative rows are
+slidepos2/slidepos3 vs. the matching slidepos1 reference (same pattern,
+same objective) — real independent remeasurements of the same physical
+marks after genuine remounting (and, for slidepos3, mirroring+rotation):
+
+| Slide position | Pattern | Objective | Full-fit RMS (µm) |
+|---|---|---|---|
+| slidepos2 | circle_center | 40X | 0.71 |
+| slidepos2 | cross_center | 40X | 0.56 |
+| slidepos3 | circle_center | 10X | 0.83 |
+| slidepos3 | circle_center | 40X | 0.96 |
+| slidepos3 | circle_center | 63X (variant A) | 3.43 |
+| slidepos3 | circle_center | 63X (variant B) | 2.64 |
+| slidepos3 | cross_center | 10X | 0.36 |
+| slidepos3 | cross_center | 40X | 0.38 |
+| slidepos3 | cross_center | 63X | 1.18 |
+
+Observations (all subject to the idealized-data caveat above):
+- Every value is sub-micrometer to a few micrometers — consistent with
+  "minimal real-world variability under same-technician/same-LMD
+  conditions," as expected.
+- `cross_center` outperforms `circle_center` at every matching objective
+  (e.g. 10X: 0.36 vs. 0.83 µm; 40X: 0.38 vs. 0.96 µm) — now a clean,
+  deconfounded finding.
+- **CORRECTED, per direct user challenge during review**: 63X-etched
+  fiducials show higher residuals than 10X/40X in this dataset (cross
+  63X: 1.18 µm vs. cross 10X/40X: ~0.36–0.38 µm; circle 63X: 2.64–3.43 µm
+  vs. circle 10X/40X: ~0.83–0.96 µm), but this should NOT be read as "63X
+  is a worse objective" — it is CONFOUNDED with slide position. ALL of
+  this dataset's 10X and 63X fiducial data comes from slide position 3
+  ONLY (slide position 2 has no 10X or 63X fiducial data at all, only
+  40X). It is equally possible that slide position 3 (the mirrored/
+  rotated mounting) is simply a harder case to register in general,
+  independent of which objective etched the mark. Only 40X has a
+  genuinely controlled comparison spanning BOTH slide positions 2 AND 3
+  independently (0.56–0.71 µm for cross, 0.71–0.96 µm for circle) — and
+  within that controlled comparison, 40X performs consistently well for
+  both patterns. Resolving the 10X/63X question would require slide-
+  position-2 data at those objectives, which does not exist in this
+  dataset.
+- The slidepos3 `circle_center_63X` variant A vs. B difference (3.43 vs.
+  2.64 µm) is itself now legitimate evidence toward the mislabeled-row
+  question above — variant B produces a measurably better fit.
+
+### ROI-measuring-objective axis (roi10x vs. roi63x) — a consistent systematic offset, not random noise
+
+**Verified directly from the raw `Objective` column (9th tab-field),
+not assumed** -- across EVERY fiducial row in all 21 generated files,
+regardless of its `_10X`/`_40X`/`_63X` etching-objective label, the
+`Objective` column is ALWAYS `"40x - LD Plan-Neofluar 40x/0.6 Korr
+M27"` -- i.e. every fiducial in this entire dataset was physically
+imaged/located using the SAME 40x objective; only the ETCHING session
+(which tool originally made the physical dot) ever varies for
+fiducials. This confirms the pattern/objective comparison tables
+elsewhere in this README are measuring the etching-objective effect in
+complete isolation, with zero possible contamination from a
+measuring-objective difference (which never occurs for fiducial rows).
+
+For ROI/target rows specifically, the `Objective` column genuinely DOES
+vary: 48 rows read `"10x - Fluar 10x/0.50 M27"` (exactly the 6
+`roi10x`-suffixed files x 8 targets each) and 120 rows read `"63x - LD
+Plan-Neofluar 63x/0.75 Korr M27"` (the 6 `roi63x`-suffixed files PLUS
+ALL of slide position 2's and slide position 3's ROI data, which is
+63x-only -- see the main slide-position-axis description above). This
+means the dataset's ONE genuine measuring-objective-precision
+comparison (per the correction above — the fiducial `_10X`/`_40X`/`_63X`
+labels denote ETCHING objective, not measuring objective) is available
+ONLY at slide position 1, where both a 10x and 63x measurement of the
+SAME physical ROI targets exist side by side. Analyzed via
+`scripts/analyze_roi_measuring_objective.py`: for each of the 6
+(pattern, objective) slide-position-1 combinations with a roi10x/roi63x
+pair, fit the (nearly-identical, since fiducials are byte-identical
+within a pair — verified directly, not assumed) affine transform from
+each file's own fiducials, apply it to that file's own 8 ROI/sub-mark
+targets, then compare the registered (LMD-frame) position of each target
+between the 10x and 63x measurement.
+
+Because the fit is close to the identity transform for every
+pattern/objective combination (slidepos1-vs-slidepos1, same caveat as
+above), all 6 combinations produce the SAME 8 target-level results —
+confirming the result is a genuine property of the 10x-vs-63x
+measurement itself, independent of which fiducial pattern/objective
+happened to be used for the registration.
+
+**Result**: switching from a 10x to a 63x objective to locate the same
+physical ROI target shifts the resulting LMD-frame position by, on
+average, **6.6 µm** (range 5.7–8.1 µm across the 8 targets). Critically,
+per a direct follow-up question during review ("is there a systematic
+vector, like 63x is always up-and-to-the-left of 10x?") — **yes**: the
+(dx, dy) offset (63x position minus 10x position) is **consistently
+negative in both components at every single one of the 8 targets**
+(mean (dx, dy) = (-6.0, -2.8) µm, i.e. consistently to the Southwest,
+with a tight stdev of only (0.74, 0.69) µm across all 4 ROIs and both
+sub-mark types). This is a real, repeatable DIRECTIONAL bias, not random
+measurement scatter — consistent with a parfocality/parcentration
+calibration offset between these two specific objectives on this
+instrument, and (like the etching-objective offsets above) worth raising
+with whoever manages that instrument's objective calibration, since it
+is a fixable, systematic effect rather than unpredictable imprecision.
+
+**LIMITATION — single measurement session, not yet replicated**: this
+entire finding rests on exactly ONE pair of measurement sessions (the
+slide-position-1 roi10x/roi63x files) — the only place in this dataset
+where the same physical ROI targets were measured at two different
+objectives. Slide positions 2 and 3 only have 63x ROI data (no 10x
+counterpart), so there is currently no independent second measurement to
+confirm whether this specific (-6.0, -2.8) µm bias is a STABLE property
+of this instrument's 10x/63x objective pair (e.g. a fixed parfocality/
+parcentration calibration offset, which would be expected to recur
+identically in a repeat measurement) or something specific to that one
+measurement run (e.g. a one-time stage drift or operator variation during
+that particular session). Before treating this as a general, correctable
+instrument property, this would need to be independently repeated at
+least once more (ideally at a different slide position/mounting) to
+confirm the offset recurs with the same direction and magnitude.
+
+**IMPORTANT CORRECTION — the "comparison in context" below this line was
+INCORRECT and has been removed, per direct user challenge during
+review.** An earlier version of this section compared the ~6.6 µm
+ROI measuring-objective bias directly against the 145–458 µm RAW
+etched-mark-pair distances and concluded the etching-objective effect
+"matters far more." This was an invalid, apples-to-oranges comparison:
+the 6.6 µm figure is a POST-AFFINE-FIT residual (the error remaining
+AFTER registration already corrects for instrument/objective
+differences), while the 145–458 µm figures are RAW, pre-correction
+distances between two physically different etched dots, measured
+directly from source coordinates with no correction applied at all. The
+two are not comparable as stated. A fair, apples-to-apples comparison
+would need to use the etching-objective axis's own POST-correction
+full-fit RMS values instead (0.36–3.43 µm, from the "Corrected, final
+precision numbers" table above) — and those are actually comparable to,
+or in some cases smaller than, the 6.6 µm ROI bias, NOT larger. No
+dedicated apples-to-apples analysis comparing these two effects' relative
+importance has been done; this remains an open question, not a
+conclusion this dataset currently supports.
+
 ## Not yet done (separate follow-up task)
 
-This README documents file generation only. Running these 27 files
-through `lmd-register`/`lmd-preview-qc`, comparing residuals/fit quality
-across the pattern/objective/slide-position combinations, and verifying
-whether the pipeline (a) visibly distinguishes slide-position-3's
-mislabeled-row variants from each other and (b) correctly flags/reports
-the "incorrect" interpretation if one is actually wrong, is explicitly
-deferred to a later task.
+Running the full `lmd-register` pipeline (not just `lmd-preview-qc`)
+end-to-end, and verifying whether the pipeline's QC layer visibly
+distinguishes slide-position-3's mislabeled-row variants from each other
+and correctly flags/reports the "incorrect" interpretation if one is
+actually wrong, are both explicitly deferred to a later task.
