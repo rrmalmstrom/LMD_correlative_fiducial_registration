@@ -1,0 +1,48 @@
+PALMRobo Elements
+Version:	V 4.9.0.0
+Date, Time :	01.01.2000	00:00:00
+
+MICROMETER
+Elements :
+
+Type	Color	Thickness	No	Laser function	CutShot	Area	Z	Well	Objective	Comment	Coordinates	
+
+Dot	blue	11	155	LPC	0,0	0.000	6072	manual	40x - LD Plan-Neofluar 40x/0.6 Korr M27	M0_circle_center_40X	
+.	102221.5,36068.1
+
+Dot	blue	11	162	LPC	0,0	0.000	6086	manual	40x - LD Plan-Neofluar 40x/0.6 Korr M27	M1_circle_center_40X	
+.	104053.2,41523.8
+
+Dot	blue	11	159	LPC	0,0	0.000	6084	manual	40x - LD Plan-Neofluar 40x/0.6 Korr M27	M2_circle_center_40X	
+.	104540.9,33419.4
+
+Dot	blue	11	172	LPC	0,0	0.000	6067	manual	40x - LD Plan-Neofluar 40x/0.6 Korr M27	M3_circle_center_40X	
+.	96855.1,32827.4
+
+Dot	blue	11	167	LPC	0,0	0.000	6067	manual	40x - LD Plan-Neofluar 40x/0.6 Korr M27	M4_circle_center_40X	
+.	96871.7,40658.4
+
+Dot	blue	11	176	LPC	0,0	0.000	6083	manual	63x - LD Plan-Neofluar 63x/0.75 Korr M27	ROI_0_square_LL	
+.	99791.0,37893.5
+
+Dot	blue	11	177	LPC	0,0	0.000	6083	manual	63x - LD Plan-Neofluar 63x/0.75 Korr M27	ROI_0_circle_center	
+.	99702.3,38000.2
+
+Dot	blue	11	178	LPC	0,0	0.000	6088	manual	63x - LD Plan-Neofluar 63x/0.75 Korr M27	ROI_1_square_LL	
+.	98837.4,37961.1
+
+Dot	blue	11	179	LPC	0,0	0.000	6088	manual	63x - LD Plan-Neofluar 63x/0.75 Korr M27	ROI_1_circle_center	
+.	98793.0,38005.6
+
+Dot	blue	11	180	LPC	0,0	0.000	6082	manual	63x - LD Plan-Neofluar 63x/0.75 Korr M27	ROI_2_square_LL	
+.	98820.3,37297.3
+
+Dot	blue	11	181	LPC	0,0	0.000	6082	manual	63x - LD Plan-Neofluar 63x/0.75 Korr M27	ROI_2_circle_center	
+.	98790.3,37326.6
+
+Dot	blue	11	182	LPC	0,0	0.000	6082	manual	63x - LD Plan-Neofluar 63x/0.75 Korr M27	ROI_3_square_LL	
+.	99630.0,37329.8
+
+Dot	blue	11	183	LPC	0,0	0.000	6082	manual	63x - LD Plan-Neofluar 63x/0.75 Korr M27	ROI_3_circle_center	
+.	99617.5,37342.3
+
