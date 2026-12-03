@@ -40,9 +40,16 @@ future resumption of work:
 - `tolerance_fraction` (config, Phase 3's `check_loo_cv`, 3.2) -- default
   placeholder 1.0; needs real-world validation against actual target
   sizes/LMD cutting precision.
-- `scale_range` / `rotation_range` / `shear_range` (config, Phase 3's
-  `check_transform_sanity`, 3.3) -- placeholder sanity bounds; not yet
-  tied to any real instrument's expected behavior.
+- `scale_range` / `shear_range` (config, Phase 3's `check_transform_sanity`,
+  3.3) -- placeholder sanity bounds; not yet tied to any real instrument's
+  expected behavior. (The old `rotation_range` was REMOVED on 2026-12-03:
+  see the dated entry at the end of this file.)
+- `expected_rotations` (default `[0.0, 180.0]`) / `rotation_tolerance`
+  (placeholder 5.0 degrees) (config, `check_rotation_expectation`, 3.3,
+  severity "warn" only) -- uncalibrated. The default expected set is a
+  guess; which real imagers mount slides sideways (and so need 90/270) is
+  unknown until lab tests. The idealized same-LMD calibration data only
+  showed rotations 0.02-0.07 degrees from expected.
 - `margin_fraction` (config; used by BOTH `resolve_fiducial_correspondence`
   (1.5) AND `compare_measured_vs_intended` (2.6), via `compute_r_worst_case`
   and the pairwise-leave-one-out analogue in `identify_missing_fiducial`)
@@ -3607,3 +3614,100 @@ of the above. NEXT: Phase 2, starting with item 2.1 (YAML config module))
   multi-page QC plots PDF and a quantified accuracy estimate -- verified
   both by the full automated test suite (236/236) and by two independent
   manual end-to-end runs of the real installed console scripts.
+- **2026-12-03 -- first end-to-end `lmd-register` runs on real data; mirrored
+  slides were being blocked by a bogus shear failure; rotation/shear/flip QC
+  redesigned (plan: `plans/rotation_shear_flip_check_plan.md`, which holds the
+  full design discussion, probe tables and results). Full suite: 261/261
+  passing (236 before); `black` run on every touched file.**
+
+  **How it surfaced.** Item 2 of a session that also parked item 1 (QC
+  threshold calibration, until lab tests settle cross-vs-circle and
+  objectives): `scripts/run_register_e2e.py` (new; driver script, not part of
+  the package) ran the FULL `run_registration` pipeline -- not just
+  `run_preview_qc` -- on six real generated files (slidepos2 and slidepos3,
+  cross/circle 40X, plus the slidepos3 circle 63X variants A and B) against
+  the matching slidepos1 reference. The `--intended-fiducials` input was the
+  SAME slidepos1 reference (a stand-in), so the measured-vs-intended check
+  passed trivially and was NOT validated. First result: 2 completed, 4 blocked
+  -- all four slidepos3 runs with "shear (180 deg) is outside the configured
+  range [-45, 45] deg -- likely non-orthogonal axes", although the fits were
+  good (cross 40X: full-fit RMS 0.38 um).
+
+  **Empirical findings (scikit-image 0.26.0; three throwaway /tmp probes, none
+  committed -- the first explanation attempts in the discussion were guesses
+  and were rejected by the user: "don't guess how skimage works, test it").**
+  - ANY reflection (det < 0) is reported with shear ~ +/-180 deg (the mirror
+    itself, not a slant); the reflection is split between `rotation` and
+    `shear` differently depending on the input (y-flip alone: rotation 0,
+    shear +180; x-flip alone: rotation -180, shear +180; x-flip + rotation r
+    reads rotation ~180 - r, y-flip + r reads ~ -r). A real slant s on a
+    mirrored fit shows up as 180 -/+ s.
+  - Unflipped pure rotations are clean at every angle tried (0, 1, 45, 90,
+    120, 150, 170, 175, 179, 179.9 and negatives: shear 0), EXCEPT exactly
+    180.000 deg, which reports rotation +180, shear -360 (wrap-around
+    artifact).
+  - The fitted matrix (what actually moves targets) is correct in all cases;
+    only the reported summary numbers are convention-dependent.
+  - Slidepos3's real fits read rotation -0.02..-0.07 deg, shear +179.9..+180.0,
+    `flip_detected=True`, matching the y-flip rows above.
+
+  **Design decisions (all from the user, after several explanation rounds
+  that the agent handled badly: repeated questions instead of explanations, a
+  wrong mirror analogy, and an initially wrong claim that two descriptions of
+  a mirror were equivalent -- the correct identity is "left-right flip = up-
+  down flip + 180 deg turn").**
+  1. An unexpected flip is ALWAYS a problem; an expected flip never is. The
+     per-imager YAML `expected_flip` sets the expectation. `check_flip_
+     expectation` changed from severity "warn" to **"fail"**, mismatch in BOTH
+     directions. (The agent had first wrongly proposed that a flip + ~180 deg
+     rotation should always be surfaced; the user corrected this.)
+  2. Rotation never hurts the affine fit (the fit absorbs any rotation), so an
+     unexpected rotation is only a WARNING -- a stop-and-investigate heads-up
+     (wrong slide/files, mounting mistake), not a block. "Expected" is a per-
+     imager LIST (`expected_rotations`, default [0, 180]; add 90/270 for an
+     imager that mounts slides sideways) with `rotation_tolerance`, judged by
+     circular distance. The old single-interval `rotation_range` (placeholder
+     [-180, 180], which could never fire) cannot express "near 0 or near 180
+     but not between" and was removed.
+  3. Shear stays a hard "fail" for a real slant, but is compared modulo 180
+     deg for ALL fits (`_wrap_shear_degrees`), which removes both the
+     mirror's +/-180 and the exact-180 rotation's -360. Fixing the exact-180
+     artifact was done even though real data will not land on exactly
+     180.000 deg ("why leave a bug even if unlikely?" -- user).
+
+  **Implemented (TDD throughout; each red confirmed before the change).**
+  qc.py: `check_flip_expectation` -> "fail" (docstrings updated, including the
+  stale "warn" cross-references); `_wrap_shear_degrees`;
+  `check_transform_sanity` now scale + shear only (raw shear kept in
+  `details["shear_deg_reported"]`); NEW `check_rotation_expectation`
+  (severity "warn") + `_circular_distance_degrees`; wired into
+  `run_qc_checks`. config/qc_thresholds.example.yaml: `rotation_range`
+  replaced by `expected_rotations` + `rotation_tolerance`, comments on shear
+  (modulo 180) and on the both-directions flip rule. Tests: test_qc.py (25
+  net new/changed behavior tests incl. regression for the observed bug, the
+  exact-180 artifact, genuine slants on mirrored fits under both flip
+  conventions, circular rotation distance, tolerance boundaries, radians-to-
+  degrees, `run_qc_checks` blocking on a flip mismatch and NOT blocking on an
+  unexpected rotation), test_cli.py (3 inline YAML configs), test_config.py
+  (numeric-type regression test; asserts `rotation_range` is gone).
+
+  **Re-run results.** Shipped example config (`expected_flip: false`):
+  slidepos2 cross/circle COMPLETE; all four slidepos3 runs blocked, now only
+  for real reasons (flip check for all four; variants A/B additionally the
+  1.0 um RMS placeholder, 3.431 / 2.642 um). With `expected_flip: true` in a
+  throwaway config: slidepos3 cross/circle 40X COMPLETE with every check
+  passing; slidepos2 now FAILS on the flip check in the opposite direction
+  (confirming the both-directions rule); variants A/B still fail only on the
+  RMS placeholder. The driver gained `--expected-flip` and `--label`. A first
+  attempt at the override silently did nothing because it edited only
+  `defaults:` while the `instruments: palmrobo:` block (which overrides
+  `defaults` in `resolve_instrument_config`) still said false; the driver now
+  edits both and fails loudly if either line is missing.
+
+  **Known limits, deliberately left as notes (in the plan file):** which real
+  imagers mount slides sideways (default [0, 180] everywhere for now);
+  `rotation_tolerance` and all other thresholds uncalibrated; on a mirrored
+  imager an ASYMMETRIC `shear_range` would see the sign of a real slant
+  inverted (irrelevant for the symmetric default); `black --check .` over the
+  whole repo still flags 14 older analysis scripts under scripts/ that predate
+  this work (untouched).

@@ -801,10 +801,51 @@ dedicated same-target multi-objective ROI measurement the way the
 10x/63x offset was. This remains the leading, but still open, candidate
 explanation pending the planned follow-up measurements described above.
 
+## First end-to-end `lmd-register` run (2026-12-03)
+
+`scripts/run_register_e2e.py` ran the FULL `lmd-register` pipeline (not just
+`lmd-preview-qc`) on six of the generated files: slidepos2 and slidepos3
+`cross_center_40X` / `circle_center_40X`, plus the slidepos3 `circle_center_63X`
+variants A and B. Each was registered against the slidepos1 file with the same
+pattern and etching objective. Caveats: the `--intended-fiducials` input was the
+SAME slidepos1 reference file (a stand-in -- this dataset has no separate
+etched-layout file), so the measured-vs-intended check passed trivially and was
+NOT validated; the config thresholds are the uncalibrated placeholders; and the
+data is the same idealized same-slide / same-technician / same-LMD data as the
+rest of this README. Outputs are under
+`test_input_files/generated_qc_runs/register_e2e/` (gitignored).
+
+**What it found, and what changed.** The first run completed both slidepos2
+files but blocked all four slidepos3 files with "shear (180 deg) is outside the
+configured range" even though the fits were good (cross 40X: 0.38 um full-fit
+RMS). Cause: scikit-image reports any mirrored (flipped) fit with shear near
++/-180 degrees -- the mirror itself, not a slant. The QC layer was reworked
+(see `plans/rotation_shear_flip_check_plan.md` and `PROGRESS.md`): an
+unexpected flip is now a hard failure (per-imager `expected_flip`), shear is
+compared modulo 180 degrees, and an unexpected rotation is only a warning
+(per-imager `expected_rotations`).
+
+**Current expected outcomes on this dataset:**
+- With the shipped example config (`expected_flip: false`): slidepos2 files
+  complete. Slidepos3 files are blocked by the flip check -- correct, since
+  slidepos3 is mirrored -- and the 63X variants A/B additionally exceed the
+  1.0 um RMS placeholder (3.431 and 2.642 um; variant B fits better).
+- With `expected_flip: true`: slidepos3 cross/circle 40X complete with every
+  check passing (the ~180 degree rotation is within the default expected set
+  and produces no warning); slidepos2 then fails the flip check in the
+  opposite direction, as intended. Variants A/B still fail only on the RMS
+  placeholder.
+
+Note on variants A/B: QC distinguishes them only by RMS (B is better); neither
+shows a decisive single-fiducial outlier, so the pipeline does not on its own
+say which M3 reading is the right one.
+
 ## Not yet done (separate follow-up task)
 
-Running the full `lmd-register` pipeline (not just `lmd-preview-qc`)
-end-to-end, and verifying whether the pipeline's QC layer visibly
-distinguishes slide-position-3's mislabeled-row variants from each other
-and correctly flags/reports the "incorrect" interpretation if one is
-actually wrong, are both explicitly deferred to a later task.
+- The interactive prompt paths (non-positional correspondence, out-of-bounds
+  targets) were not exercised on real data: every run matched positional order
+  and kept all targets in bounds.
+- The measured-vs-intended check has not been validated on real data (it needs
+  a genuine etched-layout file distinct from the measured fiducials).
+- QC threshold calibration (item parked until lab tests settle the fiducial
+  pattern and objectives) -- see `PROGRESS.md`'s placeholder-thresholds list.

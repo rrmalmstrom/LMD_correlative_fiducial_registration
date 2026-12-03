@@ -67,6 +67,7 @@ from lmd_fiducial_matching.qc import (
     check_geometry_degeneracy,
     check_loo_cv,
     check_residuals,
+    check_rotation_expectation,
     check_target_radius_fit,
     check_transform_sanity,
     check_zero_targets,
@@ -429,7 +430,8 @@ def test_check_loo_cv_uses_real_leave_one_out_cv_output_end_to_end():
 
 _SANITY_CONFIG = {
     "scale_range": [0.001, 1000.0],
-    "rotation_range": [-180.0, 180.0],
+    "expected_rotations": [0.0, 180.0],
+    "rotation_tolerance": 5.0,
     "shear_range": [-45.0, 45.0],
     "expected_flip": False,
 }
@@ -480,28 +482,279 @@ def test_check_transform_sanity_fails_on_excessive_shear():
     assert "shear" in result.message.lower() or "orthogonal" in result.message.lower()
 
 
-def test_check_transform_sanity_converts_radians_to_degrees_before_comparing():
-    """A rotation of 0.1 radians (~5.7 degrees) must be compared against
-    the DEGREE-based rotation_range correctly -- NOT compared as if 0.1
-    were itself in degrees (which would also trivially pass, so this test
-    uses a value that would FAIL if the radian value were compared
-    directly against a tighter degree-based range, proving real unit
-    conversion is happening).
-    """
+# ---------------------------------------------------------------------------
+# Shear normalization (modulo 180 degrees) -- see
+# plans/rotation_shear_flip_check_plan.md. Values below are taken from a
+# real probe of skimage 0.26.0's AffineTransform.from_estimate (not guessed):
+#   - ANY reflection is reported with shear ~ +/-180 deg (the reflection
+#     itself, not a real slant); a real shear s shows up as 180 -/+ s.
+#   - an UNFLIPPED pure rotation of exactly 180.000 deg is reported with
+#     shear -360 deg (wrap-around artifact; nothing is slanted).
+# The check must compare the shear modulo 180 deg for ALL fits, so these
+# artifacts never block a run, while a GENUINE slant still fails.
+# ---------------------------------------------------------------------------
+
+
+def test_check_transform_sanity_flipped_fit_with_180_degree_shear_artifact_passes():
+    """The real slidepos3 situation: a good mirrored fit reported with shear
+    +179.99 deg. Nothing is slanted, so this must NOT fail the shear range."""
     import math
 
-    tight_config = {
-        "scale_range": [0.001, 1000.0],
-        "rotation_range": [-10.0, 10.0],  # degrees
-        "shear_range": [-45.0, 45.0],
-        "expected_flip": False,
-    }
-    # 20 degrees in radians is ~0.349 -- well within [-10,10] if (wrongly)
-    # compared as raw radians against a degree-range, but correctly FAILS
-    # once properly converted to actual degrees.
-    transform = _transform(rotation=math.radians(20.0))
-    result = check_transform_sanity(transform, tight_config)
+    transform = _transform(
+        rotation=math.radians(-0.07), shear=math.radians(179.99), flip_detected=True
+    )
+    result = check_transform_sanity(transform, _SANITY_CONFIG)
+    assert result.passed is True, result.message
+
+
+def test_check_transform_sanity_flipped_fit_negative_180_degree_shear_artifact_passes():
+    import math
+
+    transform = _transform(
+        rotation=math.radians(0.05), shear=math.radians(-180.0), flip_detected=True
+    )
+    result = check_transform_sanity(transform, _SANITY_CONFIG)
+    assert result.passed is True, result.message
+
+
+def test_check_transform_sanity_unflipped_exact_180_rotation_artifact_passes():
+    """An unflipped fit at exactly 180.000 deg rotation is reported with
+    shear -360 deg and flip_detected=False. Nothing is slanted."""
+    import math
+
+    transform = _transform(
+        rotation=math.radians(180.0), shear=math.radians(-360.0), flip_detected=False
+    )
+    result = check_transform_sanity(transform, _SANITY_CONFIG)
+    assert result.passed is True, result.message
+
+
+def test_check_transform_sanity_flipped_fit_with_genuine_large_shear_still_fails():
+    """A real 60 deg slant on a mirrored fit is reported as 180 - 60 = 120 deg
+    (y-flip convention). Normalizing modulo 180 must recover 60 deg, which is
+    outside the +/-45 deg range, so the check must still FAIL."""
+    import math
+
+    transform = _transform(shear=math.radians(120.0), flip_detected=True)
+    result = check_transform_sanity(transform, _SANITY_CONFIG)
     assert result.passed is False
+    assert "shear" in result.message.lower()
+
+
+def test_check_transform_sanity_flipped_fit_genuine_shear_other_flip_convention_fails():
+    """Same genuine 60 deg slant, but reported the other way round (x-flip
+    convention: shear -240 deg). Must also recover 60 deg and FAIL."""
+    import math
+
+    transform = _transform(
+        rotation=math.radians(180.0), shear=math.radians(-240.0), flip_detected=True
+    )
+    result = check_transform_sanity(transform, _SANITY_CONFIG)
+    assert result.passed is False
+
+
+def test_check_transform_sanity_flipped_fit_with_small_genuine_shear_respects_tight_range():
+    """A real 10 deg slant on a mirrored fit (reported 170 deg) must be judged
+    as 10 deg: it passes the default +/-45 range but fails a tight +/-5 range
+    -- proving real shear on a mirrored imager is still caught."""
+    import math
+
+    transform = _transform(shear=math.radians(170.0), flip_detected=True)
+    assert check_transform_sanity(transform, _SANITY_CONFIG).passed is True
+    tight = {**_SANITY_CONFIG, "shear_range": [-5.0, 5.0]}
+    assert check_transform_sanity(transform, tight).passed is False
+
+
+def test_check_transform_sanity_reports_both_raw_and_normalized_shear_in_details():
+    import math
+
+    transform = _transform(shear=math.radians(179.99), flip_detected=True)
+    result = check_transform_sanity(transform, _SANITY_CONFIG)
+    assert result.details["shear_deg_reported"] == pytest.approx(179.99)
+    assert result.details["shear_deg"] == pytest.approx(-0.01, abs=1e-6)
+
+
+def test_check_transform_sanity_ignores_rotation_entirely():
+    """Rotation is NOT judged here any more (plans/rotation_shear_flip_check_plan.md):
+    the affine fit absorbs any rotation, so an unusual rotation is only an
+    advisory heads-up, handled by check_rotation_expectation (severity "warn").
+    A transform rotated 45 degrees with sane scale/shear must pass THIS check,
+    and this check must not even require rotation-related config keys."""
+    import math
+
+    config_without_rotation_keys = {
+        "scale_range": [0.001, 1000.0],
+        "shear_range": [-45.0, 45.0],
+    }
+    transform = _transform(rotation=math.radians(45.0))
+    result = check_transform_sanity(transform, config_without_rotation_keys)
+    assert result.passed is True, result.message
+
+
+# ---------------------------------------------------------------------------
+# check_rotation_expectation -- NEW, severity always "warn".
+#
+# Per the user's design (plans/rotation_shear_flip_check_plan.md): rotation
+# never hurts the affine fit, so an unexpected rotation is only a heads-up
+# ("this isn't the usual setup for this imager -- stop and investigate"), never
+# a hard block. "Expected" is a per-imager SET of angles (default [0, 180];
+# an imager that mounts slides sideways adds 90/270), with a tolerance in
+# degrees. A rotation is unexpected iff it is farther than `rotation_tolerance`
+# from EVERY expected angle, using CIRCULAR distance (-180 and +180 are the
+# same orientation). TransformResult.rotation is in RADIANS; config is DEGREES.
+# ---------------------------------------------------------------------------
+
+
+def test_check_rotation_expectation_passes_for_small_rotation_near_zero():
+    import math
+
+    result = check_rotation_expectation(
+        _transform(rotation=math.radians(0.05)), _SANITY_CONFIG
+    )
+    assert result.passed is True, result.message
+
+
+def test_check_rotation_expectation_passes_at_180_with_default_expected_set():
+    """180 degrees is in the default expected set (a slide turned around has a
+    clear explanation); it must pass with no warning."""
+    import math
+
+    result = check_rotation_expectation(
+        _transform(rotation=math.radians(180.0)), _SANITY_CONFIG
+    )
+    assert result.passed is True, result.message
+
+
+def test_check_rotation_expectation_treats_minus_179_95_as_near_180_circularly():
+    """-179.95 deg and +180 deg are the same orientation (0.05 deg apart on the
+    circle), even though they are 359.95 apart as plain numbers."""
+    import math
+
+    result = check_rotation_expectation(
+        _transform(rotation=math.radians(-179.95)), _SANITY_CONFIG
+    )
+    assert result.passed is True, result.message
+
+
+def test_check_rotation_expectation_fails_at_45_degrees_with_default_expected_set():
+    import math
+
+    result = check_rotation_expectation(
+        _transform(rotation=math.radians(45.0)), _SANITY_CONFIG
+    )
+    assert result.passed is False
+    assert "45" in result.message
+
+
+def test_check_rotation_expectation_90_passes_when_90_is_in_expected_set():
+    """An imager that mounts slides sideways lists 90 and 270 as expected."""
+    import math
+
+    sideways_config = {
+        **_SANITY_CONFIG,
+        "expected_rotations": [0.0, 90.0, 180.0, 270.0],
+    }
+    result = check_rotation_expectation(
+        _transform(rotation=math.radians(90.0)), sideways_config
+    )
+    assert result.passed is True, result.message
+    # ...but the same rotation is unexpected under the default set.
+    assert (
+        check_rotation_expectation(
+            _transform(rotation=math.radians(90.0)), _SANITY_CONFIG
+        ).passed
+        is False
+    )
+
+
+def test_check_rotation_expectation_270_matches_minus_90_circularly():
+    """270 and -90 are the same orientation."""
+    import math
+
+    config = {**_SANITY_CONFIG, "expected_rotations": [0.0, 270.0]}
+    result = check_rotation_expectation(
+        _transform(rotation=math.radians(-90.0)), config
+    )
+    assert result.passed is True, result.message
+
+
+def test_check_rotation_expectation_tolerance_boundary():
+    """Exactly at the tolerance passes; just beyond it fails."""
+    import math
+
+    config = {**_SANITY_CONFIG, "rotation_tolerance": 5.0}
+    assert (
+        check_rotation_expectation(
+            _transform(rotation=math.radians(5.0)), config
+        ).passed
+        is True
+    )
+    assert (
+        check_rotation_expectation(
+            _transform(rotation=math.radians(5.5)), config
+        ).passed
+        is False
+    )
+    # Same boundary measured from the OTHER expected angle (180).
+    assert (
+        check_rotation_expectation(
+            _transform(rotation=math.radians(175.0)), config
+        ).passed
+        is True
+    )
+    assert (
+        check_rotation_expectation(
+            _transform(rotation=math.radians(174.5)), config
+        ).passed
+        is False
+    )
+
+
+def test_check_rotation_expectation_converts_radians_to_degrees():
+    """0.1 radians is ~5.73 degrees. Compared as if it were 0.1 degrees it
+    would (wrongly) pass a 5-degree tolerance; correctly converted it must
+    FAIL, proving real radian->degree conversion."""
+    result = check_rotation_expectation(_transform(rotation=0.1), _SANITY_CONFIG)
+    assert result.passed is False
+
+
+def test_check_rotation_expectation_severity_is_always_warn_category():
+    import math
+
+    passing = check_rotation_expectation(_transform(), _SANITY_CONFIG)
+    failing = check_rotation_expectation(
+        _transform(rotation=math.radians(45.0)), _SANITY_CONFIG
+    )
+    assert passing.severity == "warn"
+    assert failing.severity == "warn"
+
+
+def test_check_rotation_expectation_details_report_nearest_expected_and_deviation():
+    import math
+
+    result = check_rotation_expectation(
+        _transform(rotation=math.radians(172.0)), _SANITY_CONFIG
+    )
+    assert result.details["rotation_deg"] == pytest.approx(172.0)
+    assert result.details["nearest_expected"] == pytest.approx(180.0)
+    assert result.details["deviation_deg"] == pytest.approx(8.0)
+    assert result.details["tolerance_deg"] == pytest.approx(5.0)
+    assert result.details["expected_rotations"] == [0.0, 180.0]
+    assert "180" in result.message  # names the nearest expected angle
+
+
+def test_check_rotation_expectation_flipped_slidepos3_style_passes_with_default_set():
+    """The slidepos3 situation (flip + ~180 deg turn) as skimage reports it
+    under EITHER flip convention must land on an expected angle with the
+    default set -- so the warning does not depend on skimage's convention for
+    splitting a reflection between rotation and shear (probed against 0.26.0:
+    y-flip + small rotation reads ~0 deg; x-flip + small rotation reads ~180)."""
+    import math
+
+    y_convention = _transform(rotation=math.radians(-0.07), flip_detected=True)
+    x_convention = _transform(rotation=math.radians(179.93), flip_detected=True)
+    assert check_rotation_expectation(y_convention, _SANITY_CONFIG).passed is True
+    assert check_rotation_expectation(x_convention, _SANITY_CONFIG).passed is True
 
 
 def test_check_transform_sanity_severity_is_always_fail_category():
@@ -528,11 +781,33 @@ def test_check_flip_expectation_fails_when_flip_disagrees_with_expectation():
     assert result.passed is False
 
 
-def test_check_flip_expectation_severity_is_always_warn_category():
+def test_check_flip_expectation_severity_is_always_fail_category():
+    """REVISED (user direction, see plans/rotation_shear_flip_check_plan.md):
+    an unexpected flip is ALWAYS a problem, so a flip mismatch hard-fails the
+    run. Severity is a static property of this check, same as every other
+    check, regardless of the current pass/fail outcome."""
     passing = check_flip_expectation(_transform(flip_detected=False), _SANITY_CONFIG)
     failing = check_flip_expectation(_transform(flip_detected=True), _SANITY_CONFIG)
-    assert passing.severity == "warn"
-    assert failing.severity == "warn"
+    assert passing.severity == "fail"
+    assert failing.severity == "fail"
+
+
+def test_check_flip_expectation_fails_when_flip_seen_but_none_expected():
+    result = check_flip_expectation(
+        _transform(flip_detected=True), {**_SANITY_CONFIG, "expected_flip": False}
+    )
+    assert result.passed is False
+    assert result.severity == "fail"
+
+
+def test_check_flip_expectation_fails_when_flip_expected_but_not_seen():
+    """The mismatch is a problem in BOTH directions, not only an unexpected
+    flip: an imager that should always be mirrored but isn't is just as wrong."""
+    result = check_flip_expectation(
+        _transform(flip_detected=False), {**_SANITY_CONFIG, "expected_flip": True}
+    )
+    assert result.passed is False
+    assert result.severity == "fail"
 
 
 # ---------------------------------------------------------------------------
@@ -839,7 +1114,8 @@ _FULL_CONFIG = {
     "residual_rms_threshold": 50.0,
     "tolerance_fraction": 1.0,
     "scale_range": [0.001, 1000.0],
-    "rotation_range": [-180.0, 180.0],
+    "expected_rotations": [0.0, 180.0],
+    "rotation_tolerance": 5.0,
     "shear_range": [-45.0, 45.0],
     "margin_fraction": 0.5,
     "bounds_expansion_factor": 1.25,
@@ -897,6 +1173,84 @@ def test_run_qc_checks_all_pass_scenario():
     assert result.overall_passed is True
 
 
+def test_run_qc_checks_includes_rotation_expectation_check():
+    transform = fit_affine_transform(_INTENDED, _INTENDED)
+    result = run_qc_checks(
+        resolved_candidates=_INTENDED,
+        lmd_fiducials=_INTENDED,
+        transform=transform,
+        transformed_targets=_clean_targets(),
+        target_radius=50,
+        resolved_config=_FULL_CONFIG,
+        correspondence_warnings=[],
+        measured_vs_intended_result=_clean_comparison_result(),
+    )
+    rotation_checks = [
+        c for c in result.checks if "expected angle" in c.message.lower()
+    ]
+    assert len(rotation_checks) == 1
+    assert rotation_checks[0].severity == "warn"
+    assert rotation_checks[0].passed is True
+
+
+def test_run_qc_checks_unexpected_rotation_warns_but_does_not_block_overall():
+    """The user's design: rotation never hurts the fit, so an unexpected
+    rotation is a heads-up only. A 45-degree rotation (not near 0 or 180)
+    must produce a failing WARN check but leave overall_passed True."""
+    import math
+
+    transform = fit_affine_transform(_INTENDED, _INTENDED)
+    rotated = transform._replace(rotation=math.radians(45.0))
+    result = run_qc_checks(
+        resolved_candidates=_INTENDED,
+        lmd_fiducials=_INTENDED,
+        transform=rotated,
+        transformed_targets=_clean_targets(),
+        target_radius=50,
+        resolved_config=_FULL_CONFIG,
+        correspondence_warnings=[],
+        measured_vs_intended_result=_clean_comparison_result(),
+    )
+    rotation_checks = [
+        c for c in result.checks if "expected angle" in c.message.lower()
+    ]
+    assert len(rotation_checks) == 1
+    assert rotation_checks[0].passed is False
+    assert rotation_checks[0].severity == "warn"
+    assert result.overall_passed is True
+
+
+def test_run_qc_checks_expected_flip_with_180_rotation_is_clean():
+    """The slidepos3 situation WITH expected_flip=True: a mirrored fit with
+    skimage's ~+/-180 deg shear artifact and ~180 deg rotation must pass every
+    check -- no shear failure, no flip failure, no rotation warning."""
+    import math
+
+    transform = fit_affine_transform(_INTENDED, _INTENDED)
+    slidepos3_style = transform._replace(
+        rotation=math.radians(179.93),
+        shear=math.radians(179.99),
+        flip_detected=True,
+    )
+    result = run_qc_checks(
+        resolved_candidates=_INTENDED,
+        lmd_fiducials=_INTENDED,
+        transform=slidepos3_style,
+        transformed_targets=_clean_targets(),
+        target_radius=50,
+        resolved_config={**_FULL_CONFIG, "expected_flip": True},
+        correspondence_warnings=[],
+        measured_vs_intended_result=_clean_comparison_result(),
+    )
+    assert result.overall_passed is True
+    assert all(c.passed for c in result.checks if c.severity == "fail")
+    rotation_checks = [
+        c for c in result.checks if "expected angle" in c.message.lower()
+    ]
+    assert len(rotation_checks) == 1
+    assert rotation_checks[0].passed is True
+
+
 def test_run_qc_checks_accuracy_estimate_has_both_keys():
     transform = fit_affine_transform(_INTENDED, _INTENDED)
     result = run_qc_checks(
@@ -932,6 +1286,51 @@ def test_run_qc_checks_blocks_overall_on_any_failing_check():
         measured_vs_intended_result=_clean_comparison_result(),
     )
     assert result.overall_passed is False
+
+
+def test_run_qc_checks_unexpected_flip_blocks_overall():
+    """REVISED (user direction, plans/rotation_shear_flip_check_plan.md): an
+    unexpected flip is ALWAYS a problem, so a flip mismatch alone must set
+    overall_passed=False (previously check_flip_expectation was severity
+    "warn" and could never block output)."""
+    transform = fit_affine_transform(_INTENDED, _INTENDED)
+    flipped_transform = transform._replace(flip_detected=True)
+    result = run_qc_checks(
+        resolved_candidates=_INTENDED,
+        lmd_fiducials=_INTENDED,
+        transform=flipped_transform,
+        transformed_targets=_clean_targets(),
+        target_radius=50,
+        resolved_config={**_FULL_CONFIG, "expected_flip": False},
+        correspondence_warnings=[],
+        measured_vs_intended_result=_clean_comparison_result(),
+    )
+    flip_checks = [c for c in result.checks if "flip detection" in c.message.lower()]
+    assert len(flip_checks) == 1
+    assert flip_checks[0].passed is False
+    assert flip_checks[0].severity == "fail"
+    assert result.overall_passed is False
+
+
+def test_run_qc_checks_expected_flip_seen_does_not_block_overall():
+    """The other side of the same rule: a flip that MATCHES expected_flip is
+    never a problem."""
+    transform = fit_affine_transform(_INTENDED, _INTENDED)
+    flipped_transform = transform._replace(flip_detected=True)
+    result = run_qc_checks(
+        resolved_candidates=_INTENDED,
+        lmd_fiducials=_INTENDED,
+        transform=flipped_transform,
+        transformed_targets=_clean_targets(),
+        target_radius=50,
+        resolved_config={**_FULL_CONFIG, "expected_flip": True},
+        correspondence_warnings=[],
+        measured_vs_intended_result=_clean_comparison_result(),
+    )
+    flip_checks = [c for c in result.checks if "flip detection" in c.message.lower()]
+    assert len(flip_checks) == 1
+    assert flip_checks[0].passed is True
+    assert result.overall_passed is True
 
 
 def test_run_qc_checks_out_of_bounds_target_alone_does_not_block_overall():

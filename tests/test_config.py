@@ -267,19 +267,33 @@ def test_example_config_file_loads_with_correct_numeric_types():
         "bounds_expansion_factor",
         "max_condition_number",
         "rigid_residual_threshold",
+        "rotation_tolerance",
     ]
     for key in numeric_keys:
         assert isinstance(
             defaults[key], (int, float)
         ), f"defaults['{key}'] = {defaults[key]!r} is not numeric (type {type(defaults[key])})"
 
-    for key in ["scale_range", "rotation_range", "shear_range"]:
+    for key in ["scale_range", "shear_range"]:
         assert isinstance(defaults[key], list)
         assert len(defaults[key]) == 2
         for v in defaults[key]:
             assert isinstance(
                 v, (int, float)
             ), f"defaults['{key}'] contains a non-numeric value: {v!r}"
+
+    # expected_rotations is a LIST of angles (degrees), not a [min, max] pair:
+    # any number of expected orientations, e.g. [0, 180] or [0, 90, 180, 270].
+    assert isinstance(defaults["expected_rotations"], list)
+    assert len(defaults["expected_rotations"]) >= 1
+    for v in defaults["expected_rotations"]:
+        assert isinstance(
+            v, (int, float)
+        ), f"defaults['expected_rotations'] contains a non-numeric value: {v!r}"
+
+    # The old single-interval key was REPLACED (it could never express
+    # "near 0 or near 180 but not in between"); it must not linger.
+    assert "rotation_range" not in defaults
 
     assert isinstance(defaults["expected_flip"], bool)
 

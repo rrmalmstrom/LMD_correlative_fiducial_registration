@@ -441,29 +441,52 @@ def check_loo_cv(
     )
 
 
+def _wrap_shear_degrees(shear_deg: float) -> float:
+    """Wrap a shear angle (degrees) into (-90, 90]: `shear - 180 * round(shear / 180)`.
+
+    Pure function. skimage's decomposition reports any reflection as shear
+    near +/-180 deg and an unflipped exactly-180-deg rotation as shear
+    -360 deg; neither is a real slant. Modulo 180 deg maps all of those to
+    ~0 while leaving a genuine slant unchanged (e.g. 60 deg stays 60 deg; a
+    real 60 deg slant on a mirrored fit, reported as 120 or -240 deg, wraps
+    back to 60 deg).
+    """
+    return shear_deg - 180.0 * round(shear_deg / 180.0)
+
+
+def _circular_distance_degrees(a_deg: float, b_deg: float) -> float:
+    """Smallest angle (degrees, always >= 0) between two orientations on the
+    circle, so -180 and +180 (and 270 and -90) are 0 apart. Pure function."""
+    return abs((a_deg - b_deg + 180.0) % 360.0 - 180.0)
+
+
 def check_transform_sanity(transform: TransformResult, config: dict) -> CheckResult:
-    """Judge whether the fitted transform's scale/rotation/shear look
-    physically plausible (plan Section 3.3).
+    """Judge whether the fitted transform's scale and shear look physically
+    plausible (plan Section 3.3).
 
-    **Design note (split from the plan's original single-function
-    design):** the plan originally described one function covering BOTH
-    scale/rotation/shear sanity AND a flip-vs-expected_flip check, but
-    these have two different, FIXED severities (scale/rotation/shear
-    violations are a serious "fail"-category problem; a flip mismatch is
-    explicitly only a "warn"). Since a single CheckResult carries only one
-    severity, and making severity depend on which sub-condition fired
-    would break the "severity is a static per-check property" pattern
-    already established by every other Section 3.1/3.1.1/3.2 check, this
-    was split into two independent functions -- this one (always
-    severity="fail") and `check_flip_expectation` (always
-    severity="warn") below. See PROGRESS.md for the full discussion.
+    **Design notes (split from the plan's original single-function
+    design, twice):** the plan originally described one function covering
+    scale/rotation/shear sanity AND a flip-vs-expected_flip check. Because a
+    single CheckResult carries only one severity, and making severity
+    depend on which sub-condition fired would break the "severity is a
+    static per-check property" pattern used by every other check, it was
+    split into independent functions. This one is always severity="fail".
+    `check_flip_expectation` (always "fail": an unexpected flip is always a
+    problem) and `check_rotation_expectation` (always "warn") are separate.
 
-    `config` must contain `scale_range`, `rotation_range`, `shear_range`
-    (all as [min, max] pairs). `rotation_range`/`shear_range` are
-    expressed in DEGREES (plan Section 2.1, config/qc_thresholds.example.yaml)
-    -- but `transform.rotation`/`transform.shear` are in RADIANS (per
-    TransformResult's own docstring), so this function converts
-    radians->degrees before comparing.
+    **Rotation is NOT judged here any more** (REVISED, see
+    plans/rotation_shear_flip_check_plan.md): the affine fit absorbs any
+    rotation, so an unusual rotation never hurts accuracy. It is an
+    advisory heads-up about an unexpected setup, handled by
+    `check_rotation_expectation` against a per-imager set of expected
+    angles. This function therefore reads only `scale_range` and
+    `shear_range` from `config`.
+
+    `config` must contain `scale_range` and `shear_range` (both [min, max]
+    pairs). `shear_range` is in DEGREES (plan Section 2.1,
+    config/qc_thresholds.example.yaml) -- but `transform.shear` is in
+    RADIANS (per TransformResult's own docstring), so this function
+    converts radians->degrees before comparing.
 
     An out-of-range scale is flagged as "likely units mismatch or parsing
     bug" (plan Section 1.3's units-detection strategy -- e.g. an
@@ -471,17 +494,24 @@ def check_transform_sanity(transform: TransformResult, config: dict) -> CheckRes
     expected produces a ~1000x scale). An out-of-range shear is flagged
     as "non-orthogonal axes."
 
-    `severity` is always "fail" -- an implausible scale/rotation/shear is
-    a serious, blocking problem (plan Section 3.6), regardless of the
+    `severity` is always "fail" -- an implausible scale/shear is a
+    serious, blocking problem (plan Section 3.6), regardless of the
     current `passed` value.
     """
     scale_min, scale_max = config["scale_range"]
-    rotation_min_deg, rotation_max_deg = config["rotation_range"]
     shear_min_deg, shear_max_deg = config["shear_range"]
 
     sx, sy = transform.scale
     rotation_deg = math.degrees(transform.rotation)
-    shear_deg = math.degrees(transform.shear)
+    shear_deg_reported = math.degrees(transform.shear)
+    # skimage reports ANY reflection with shear ~ +/-180 deg (the reflection
+    # itself, not a real slant), and an unflipped rotation of exactly 180 deg
+    # as shear -360 deg (a wrap-around artifact). Judging the raw number would
+    # block good fits for a reason that is not real. Wrapping into
+    # (-90, 90] removes those artifacts for ALL fits while leaving a genuine
+    # slant intact (verified against skimage 0.26.0 -- see
+    # plans/rotation_shear_flip_check_plan.md).
+    shear_deg = _wrap_shear_degrees(shear_deg_reported)
 
     problems = []
 
@@ -490,12 +520,6 @@ def check_transform_sanity(transform: TransformResult, config: dict) -> CheckRes
             f"scale ({sx:.4g}, {sy:.4g}) is outside the configured range "
             f"[{scale_min:.4g}, {scale_max:.4g}] -- likely a units "
             "mismatch or parsing bug."
-        )
-
-    if not (rotation_min_deg <= rotation_deg <= rotation_max_deg):
-        problems.append(
-            f"rotation ({rotation_deg:.4g} deg) is outside the configured "
-            f"range [{rotation_min_deg:.4g}, {rotation_max_deg:.4g}] deg."
         )
 
     if not (shear_min_deg <= shear_deg <= shear_max_deg):
@@ -509,8 +533,8 @@ def check_transform_sanity(transform: TransformResult, config: dict) -> CheckRes
         "scale": (sx, sy),
         "rotation_deg": rotation_deg,
         "shear_deg": shear_deg,
+        "shear_deg_reported": shear_deg_reported,
         "scale_range": [scale_min, scale_max],
-        "rotation_range_deg": [rotation_min_deg, rotation_max_deg],
         "shear_range_deg": [shear_min_deg, shear_max_deg],
     }
 
@@ -527,11 +551,78 @@ def check_transform_sanity(transform: TransformResult, config: dict) -> CheckRes
         severity="fail",
         message=(
             f"Transform parameters look plausible: scale=({sx:.4g}, "
-            f"{sy:.4g}), rotation={rotation_deg:.4g} deg, "
-            f"shear={shear_deg:.4g} deg."
+            f"{sy:.4g}), shear={shear_deg:.4g} deg."
         ),
         details=details,
     )
+
+
+def check_rotation_expectation(transform: TransformResult, config: dict) -> CheckResult:
+    """Warn if the fitted rotation is not one this imager is expected to show
+    (plans/rotation_shear_flip_check_plan.md).
+
+    Rotation never hurts the affine fit (the fit absorbs any rotation), so an
+    unexpected rotation is NOT a hard failure -- it is a heads-up that this
+    does not look like the usual setup for this imager, worth stopping to
+    investigate (a mounting mistake, the wrong slide or file, or a wrong
+    fiducial match that the other checks should also be catching).
+
+    "Expected" is a per-imager SET of angles, `config["expected_rotations"]`
+    (degrees; default [0, 180]; an imager that mounts slides sideways adds 90
+    and 270). The fitted rotation passes iff it is within
+    `config["rotation_tolerance"]` degrees of at least one of them, measured
+    as CIRCULAR distance (-180 and +180 are the same orientation).
+
+    `transform.rotation` is in RADIANS; the config is in DEGREES, so this
+    function converts before comparing.
+
+    For a mirrored fit the rotation skimage reports depends on how it splits
+    the reflection between rotation and shear (probed against skimage
+    0.26.0: a y-flip plus a small rotation reads ~0 deg, an x-flip plus the
+    same rotation reads ~180 deg). With the default set [0, 180] both land on
+    an expected angle, so the result does not depend on that convention.
+    An imager with a non-default expected set AND an expected flip must keep
+    in mind that the rotation is judged under skimage's convention.
+
+    `severity` is always "warn" (static, regardless of `passed`): this check
+    can never block a run on its own.
+    """
+    expected_rotations = list(config["expected_rotations"])
+    tolerance_deg = config["rotation_tolerance"]
+
+    rotation_deg = math.degrees(transform.rotation)
+    nearest_expected = min(
+        expected_rotations, key=lambda e: _circular_distance_degrees(rotation_deg, e)
+    )
+    deviation_deg = _circular_distance_degrees(rotation_deg, nearest_expected)
+    passed = deviation_deg <= tolerance_deg
+
+    details = {
+        "rotation_deg": rotation_deg,
+        "expected_rotations": expected_rotations,
+        "nearest_expected": nearest_expected,
+        "deviation_deg": deviation_deg,
+        "tolerance_deg": tolerance_deg,
+    }
+
+    if passed:
+        message = (
+            f"Rotation ({rotation_deg:.4g} deg) is within {tolerance_deg:.4g} "
+            f"deg of the expected angle {nearest_expected:.4g} deg "
+            f"(expected angles for this instrument: {expected_rotations})."
+        )
+    else:
+        message = (
+            f"Rotation ({rotation_deg:.4g} deg) is {deviation_deg:.4g} deg "
+            f"from the nearest expected angle ({nearest_expected:.4g} deg), "
+            f"beyond the {tolerance_deg:.4g} deg tolerance (expected angles "
+            f"for this instrument: {expected_rotations}). The fit absorbs "
+            "this rotation, so accuracy is not affected, but this is not "
+            "the usual setup for this instrument -- confirm the slide "
+            "orientation and that the right files were used."
+        )
+
+    return CheckResult(passed=passed, severity="warn", message=message, details=details)
 
 
 def check_flip_expectation(transform: TransformResult, config: dict) -> CheckResult:
@@ -540,12 +631,19 @@ def check_flip_expectation(transform: TransformResult, config: dict) -> CheckRes
     this instrument (plan Sections 1.2.1, 2.1, 3.3).
 
     Split out from `check_transform_sanity` (see that function's
-    docstring for the full design-correction discussion) because this
-    check is always severity="warn" -- a flip mismatch is informational,
-    never a hard block on its own (an instrument that legitimately images
-    from the opposite side of the slide should set `expected_flip: true`
-    so its routine mirrored constellation doesn't produce a spurious
-    warning on every run).
+    docstring for the full design-correction discussion) so each check
+    keeps one fixed severity.
+
+    **Severity is always "fail" (REVISED per user direction, see
+    plans/rotation_shear_flip_check_plan.md).** An unexpected flip is
+    ALWAYS a problem; an expected flip never is. The mismatch is
+    checked in BOTH directions: a flip seen when none was expected, and no
+    flip seen when one was expected, both block the run. The expectation is
+    set per imager in the YAML (`expected_flip`): an instrument that
+    legitimately images from the opposite side of the slide sets
+    `expected_flip: true`, so its routine mirrored constellation passes
+    cleanly. Whatever rotation accompanies the flip is judged separately,
+    against that imager's expected rotations (check_rotation_expectation).
 
     `config` must contain `expected_flip` (bool).
     """
@@ -570,7 +668,7 @@ def check_flip_expectation(transform: TransformResult, config: dict) -> CheckRes
 
     return CheckResult(
         passed=passed,
-        severity="warn",
+        severity="fail",
         message=message,
         details={"flip_detected": actual, "expected_flip": expected},
     )
@@ -838,8 +936,9 @@ class QCResult(NamedTuple):
 
     `overall_passed` is False iff ANY check in `checks` has
     `severity == "fail"` AND `passed == False`. A failing `severity="warn"`
-    check (e.g. check_zero_targets, check_flip_expectation) never blocks
-    output on its own.
+    check (e.g. check_zero_targets, check_bounds) never blocks output on
+    its own. (check_flip_expectation is severity="fail": an unexpected flip
+    blocks output.)
 
     `accuracy_estimate` is a labeled dict with BOTH
     `{"full_fit_rms": float, "loo_cv_center_error": float}` -- NOT a
@@ -884,8 +983,9 @@ def run_qc_checks(
         outlier name.
       - `check_zero_targets` (3.1.1) from `transformed_targets`.
       - `check_loo_cv` (3.2) from `leave_one_out_cv`'s output.
-      - `check_transform_sanity` + `check_flip_expectation` (3.3) from
-        `transform` + `resolved_config`.
+      - `check_transform_sanity` (scale + shear) + `check_flip_expectation`
+        (3.3; both severity="fail") and `check_rotation_expectation`
+        (severity="warn") from `transform` + `resolved_config`.
       - `check_geometry_degeneracy` (3.4) from `lmd_fiducials` +
         `resolved_config`.
       - `check_bounds` (3.5) from `transformed_targets` + `lmd_fiducials`
@@ -905,8 +1005,9 @@ def run_qc_checks(
 
     `resolved_config` must contain every key the 3.1-3.5 checks need:
     `residual_rms_threshold`, `tolerance_fraction`, `scale_range`,
-    `rotation_range`, `shear_range`, `expected_flip`,
-    `max_condition_number`, `bounds_expansion_factor` (plan Section 2.1).
+    `expected_rotations`, `rotation_tolerance`, `shear_range`,
+    `expected_flip`, `max_condition_number`, `bounds_expansion_factor`
+    (plan Section 2.1).
 
     `overall_passed` is False iff any `severity="fail"` check has
     `passed=False` -- the CLI orchestration (2.7) must unconditionally
@@ -936,6 +1037,7 @@ def run_qc_checks(
         check_zero_targets(transformed_targets),
         check_loo_cv(loo_result, target_radius, resolved_config["tolerance_fraction"]),
         check_transform_sanity(transform, resolved_config),
+        check_rotation_expectation(transform, resolved_config),
         check_flip_expectation(transform, resolved_config),
         check_geometry_degeneracy(lmd_fiducials, resolved_config),
         check_bounds(
