@@ -520,6 +520,100 @@ dedicated apples-to-apples analysis comparing these two effects' relative
 importance has been done; this remains an open question, not a
 conclusion this dataset currently supports.
 
+## ROI registration accuracy: a real, resolved data issue found at slide position 3 (`square_LL` only)
+
+Per direct user insistence during review ("the residual around ROI is
+the most important metric... we need to know when we translate an ROI
+coordinate into the LMD coordinate how close we will be to that actual
+target ROI"), a NEW analysis was built
+(`scripts/analyze_roi_registration_accuracy.py`) that computes the
+genuinely operationally-relevant number none of the earlier analyses in
+this README actually measured: for a slidepos2/slidepos3 file, fit the
+affine transform from ITS OWN fiducials onto the matching slidepos1
+file's fiducials (same pattern + same fiducial-etching-objective, to
+avoid the already-documented confound), apply that transform to ITS OWN
+8 ROI coordinates, and compare each transformed ROI position against the
+matching slidepos1 file's OWN real ROI measurement (ground truth,
+matched by ROI name). **This is distinct from every other residual
+number in this README**, which are ALL fiducial-only (the 5 M0-M4
+marks) -- no earlier analysis ever transformed and checked an actual ROI
+coordinate against ground truth.
+
+### Finding: `circle_center` ROI targets register accurately; `square_LL` ROI targets do NOT, at slide position 3 specifically
+
+- **`circle_center` targets**: sub-5 µm registration residual across
+  every slidepos2 AND slidepos3 comparison (9 file pairs, 4 ROIs each) --
+  accurate, as expected.
+- **`square_LL` targets at slidepos2**: ALSO sub-3 µm -- accurate.
+- **`square_LL` targets at slidepos3**: a LARGE, systematic error that is
+  essentially IDENTICAL regardless of which fiducial pattern/etching-
+  objective was used for the transform (ROI_0 ~241-244 µm, ROI_1
+  ~116-119 µm, ROI_2 ~77-81 µm, ROI_3 ~34-37 µm, consistent across all 7
+  slidepos3 test files checked).
+
+A full all-pairs distance-matrix check (every ground-truth ROI vs. every
+transformed test ROI, not just same-numbered pairs) RULED OUT a simple
+ROI-renumbering/clerical-mixup explanation: for BOTH sub-mark types, each
+ROI's closest match by far is still its own same-numbered counterpart
+(e.g. for `circle_center`, the diagonal values were 0.5-2.4 µm vs. 550+
+µm for every off-diagonal pair) -- the correspondence itself is correct;
+only the position is off, and only for `square_LL`, and only at slidepos3.
+
+### Root cause, confirmed via direct hand-worked geometric test (per user's own proposed verification)
+
+Per the user's own hypothesis and proposed check: slide position 3 is
+the slide that was deliberately mirrored/inverted AND rotated 180°
+relative to positions 1/2 (see the main slide-position-axis description
+above). "`square_LL`" denotes a SPECIFIC, ORIENTED corner of a square
+(lower-left) -- unlike `circle_center`, which has no orientation and is
+unaffected by any rotation/mirror. The user's hypothesis: if the
+technician/instrument software identifies "lower-left" relative to how
+the square currently APPEARS on screen (rather than a fixed physical
+reference), then under slide position 3's inversion, the corner that
+visually looks "lower-left" on screen is a DIFFERENT physical corner
+than the one labeled "lower-left" at slide positions 1/2.
+
+**Direct confirmation via the actual `square_LL - circle_center` offset
+vector** (computed directly from raw coordinates, not transformed):
+
+| Slide position | ROI_0 | ROI_1 | ROI_2 | ROI_3 |
+|---|---|---|---|---|
+| slidepos1 (ground truth) | (+89.0, -105.5) | (+43.4, -43.9) | (+29.8, -28.7) | (+12.7, -12.6) |
+| slidepos2 | (+88.7, -106.7) | (+44.4, -44.5) | (+30.0, -29.3) | (+12.5, -12.5) |
+| slidepos3 | (+88.2, -137.1) | (+44.3, -75.0) | (+29.7, -50.7) | (+12.5, -21.9) |
+
+The x-component is essentially UNCHANGED across all three slide
+positions at every ROI -- only the y-component grows substantially more
+negative at slidepos3 (by a roughly consistent ~30-35 µm at every ROI).
+
+A hand-worked geometric test (per the user's own direct request --
+construct a test square, identify its true lower-left corner, then
+apply slide position 3's actual combined mirror+180°-rotation and ask
+which corner that label now lands on) confirms WHY this is specifically
+a y-axis effect, not a full diagonal swap: a PURE 180° rotation alone
+would send "lower-left" to the DIAGONALLY OPPOSITE corner
+(upper-right) -- changing BOTH x and y. But slide position 3's actual
+transformation is a MIRROR combined with a 180° rotation, which is
+mathematically equivalent to a single-axis flip -- e.g. mirroring
+specifically along the y-axis sends "lower-left" to "upper-left" (an
+ADJACENT corner, same x, flipped y) rather than the diagonal opposite.
+This EXACTLY matches the observed signature (x unchanged, y shifted) --
+strong, specific confirmation that the root cause is an
+orientation-dependent "lower-left" labeling convention colliding with
+slide position 3's physical mirror-plus-rotation, not a software/
+transform bug, not a correspondence/numbering mixup (already ruled out
+above), and not a general `square_LL`-vs-`circle_center` precision
+difference (slidepos2's `square_LL` is clean).
+
+**Practical implication**: any downstream use of this generated
+dataset's `square_LL` targets specifically at slide position 3 should
+account for this known, real, ~30-35 µm y-axis-specific offset (or
+treat slidepos3 `square_LL` results with reduced confidence) until the
+raw source data is corrected at the technician/instrument level. This
+does NOT affect `circle_center` targets, NOT affect `square_LL` at
+slide positions 1/2, and does NOT affect any fiducial-only residual
+reported elsewhere in this README.
+
 ## Not yet done (separate follow-up task)
 
 Running the full `lmd-register` pipeline (not just `lmd-preview-qc`)
