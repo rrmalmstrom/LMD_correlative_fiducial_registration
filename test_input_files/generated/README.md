@@ -694,21 +694,112 @@ real signal, which is why those simpler models perform slightly worse.
 the affine model overfitting 5 points, and using fewer parameters does
 not close it.
 
-### Honest conclusion: an expected, structural property of least-squares fitting, not a flaw
+### Hypothesis 3 — Open/plausible, NOT ruled out: a 40x-fiducial-vs-63x-ROI measuring-objective offset
 
-Neither tested mechanism explains the gap. The best-supported
-remaining explanation is a basic property of least-squares fitting
-itself, true regardless of which transform model is used: fiducial
-full-fit RMS is measured ON the exact points used to CHOOSE the
-transform's parameters (in-sample) -- the fitting process is, by
-definition, choosing parameters that minimize that very residual,
-which makes it structurally optimistic. The ROI registration residual
-is measured on points that were NEVER part of the fit (genuinely
-out-of-sample), so it reflects the transform's real predictive
-accuracy, unshrunk by the fitting process. This gap is therefore an
-expected, structural feature of registering with only 5 fiducial
-points -- not a flaw specific to this pipeline's transform choice, and
-not fixable simply by changing how many parameters the transform has.
+Per direct user question/pushback during review: ALL fiducials used to
+fit the registration transform in this dataset are measured at 40x
+(confirmed above), while the ROI targets on BOTH sides of every
+ROI-registration-accuracy comparison are measured at 63x (confirmed
+directly from the raw `Objective` column). Could a systematic 40x-vs-
+63x optical offset -- the same kind of effect already confirmed for
+10x-vs-63x (see the "ROI-measuring-objective axis" section above, a
+real, consistent ~6.6 µm Southwest-pointing offset) -- explain some or
+all of the gap?
+
+**Step 1 -- real per-point directionality, verified directly (not an
+average that hides the signal):** the ROI registration residual's
+per-target (dx, dy) vectors were inspected directly (not just their
+magnitude) via a new script,
+`scripts/analyze_roi_registration_residual_direction.py`. For the
+slidepos2 (non-mirrored) comparisons, ALL 16 individual ROI targets
+across both test files have dx > 0 AND dy > 0 -- a uniform, one-
+directional "Northeast" shift, not scattered noise. By contrast, the
+SAME files' individual FIDUCIAL residual vectors (recomputed with
+signed dx/dy via a second new script,
+`scripts/analyze_fiducial_residual_direction.py`, since the existing
+LOO-CV/full-fit code only stores residual magnitudes) show dx and dy
+ALTERNATING in sign across the 5 fiducials (e.g. for
+`slidepos2_cross_center_40X`: dx = -0.25, +0.36, -0.17, +0.34, -0.29) --
+consistent with ordinary least-squares fit scatter, not a one-
+directional push. (Note: the fiducial residuals' MEAN is mathematically
+guaranteed to be exactly (0,0) whenever a free translation parameter is
+included in the fit -- this is a property of least-squares algebra, not
+a finding -- so only the INDIVIDUAL per-point values, not the average,
+are informative here; the individual values above are genuinely mixed-
+sign, unlike the ROI targets' uniformly-signed values.) **This
+real-data contrast -- consistent one-directional ROI shift vs.
+scattered fiducial shift -- is itself evidence of a real, additional,
+directional effect specific to the ROI measurement, not merely
+registration noise shared by both.**
+
+**Step 2 -- an earlier "it should cancel out" argument was WRONG and is
+retracted:** an initial algebraic argument claimed that because BOTH
+the ground-truth ROI reading and the test ROI reading are measured at
+63x, any fixed 40x/63x offset would appear on both sides and mostly
+cancel after the transform (reducing to `(M - I) * delta`, negligible
+for a near-identity M). **This reasoning was incorrect and was directly
+disproven by simulation** (`scripts/simulate_objective_offset_injection.py`):
+injecting a synthetic, consistent shift into one side only (simulating
+a real measurement-session-specific offset, which is NOT guaranteed to
+be identical on both sessions) and re-running the exact registration
+math shows the resulting residual tracks the injected shift's magnitude
+almost exactly 1:1, for any direction -- there is no cancellation. The
+earlier claim was an error in applying the algebra, not a property of
+the data.
+
+**Step 3 -- simulation: what offset would be needed to fully explain
+the observed residual, and does it match?** Using the REAL fitted
+transform and REAL fiducial/ROI geometry from
+`other_instrument_slidepos2_cross_center_40X.txt`, a synthetic
+consistent shift was injected at several magnitudes (0.5-8 µm) and
+directions (Northeast, Southwest, East, North), and the resulting
+simulated residual was compared against the REAL observed residual
+(2.146 µm, real mean (dx,dy) = (+1.16, +1.75) µm):
+
+- Residual magnitude vs. injected magnitude is an almost-exact straight
+  line (1:1) regardless of direction, crossing the real observed
+  residual at an injected magnitude of **approximately 2.0-2.1 µm**.
+- Only the **Northeast** direction's simulated (dx, dy) at that
+  magnitude resembles the real observed (dx, dy) in both sign and rough
+  proportion; the known Southwest 10x/63x-offset direction produces the
+  OPPOSITE sign at every tested magnitude and cannot match the real
+  data at all.
+
+**Conclusion: a consistent ~2 µm, Northeast-pointing offset is
+sufficient to fully explain the observed ROI-vs-fiducial residual gap
+at slidepos2 -- smaller than, and pointing a different direction than,
+the already-confirmed 6.6 µm Southwest 10x-vs-63x offset, consistent
+with this being a distinct (and smaller) 40x-vs-63x effect specific to
+this objective pair.** This is a plausible, quantified, and
+real-data-supported hypothesis -- NOT proven, since this dataset has no
+direct 40x-vs-63x same-target comparison analogous to the roi10x/
+roi63x pair that confirmed the 10x/63x offset. **Unlike Hypotheses 1
+and 2 above, Hypothesis 3 is NOT rejected by this dataset -- it remains
+the leading open explanation.**
+
+**Planned follow-up (per user, outside the scope of this generated
+dataset):** have the technician re-measure the same physical ROI
+targets using different objectives (as was already done for 10x vs.
+63x) to test directly whether a consistent 40x-vs-63x directional
+offset exists and reproduces in magnitude/direction. A further
+follow-up could deliberately measure BOTH the fiducials and the ROIs
+at the same objective in one session and at different objectives in
+another, to test directly whether matching objectives removes this
+specific residual gap.
+
+### Honest conclusion so far
+
+Hypotheses 1 (poor extrapolation with distance) and 2 (affine
+overfitting with too few fiducials) are both REJECTED by direct testing
+against the real data. Hypothesis 3 (a 40x-fiducial-vs-63x-ROI
+measuring-objective offset, analogous to the confirmed 10x/63x offset)
+is NOT rejected -- the real per-point directional evidence (consistent
+ROI shift vs. scattered fiducial shift) and a quantitative simulation
+(a ~2 µm Northeast offset fully reproduces the observed gap) both
+support it, though it has not yet been independently confirmed with a
+dedicated same-target multi-objective ROI measurement the way the
+10x/63x offset was. This remains the leading, but still open, candidate
+explanation pending the planned follow-up measurements described above.
 
 ## Not yet done (separate follow-up task)
 
