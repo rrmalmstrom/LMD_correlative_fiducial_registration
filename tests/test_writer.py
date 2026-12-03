@@ -475,6 +475,245 @@ def test_write_palmrobo_respects_explicit_encoding_argument(tmp_path):
 
 
 # ---------------------------------------------------------------------------
+# Non-ASCII text is rejected loudly (plan Section 2.5's open encoding question)
+#
+# The real PALMRobo export's encoding is unconfirmed, and every real file we
+# have is plain ASCII. The writer copies text from its INPUTS into the file:
+# each point's name (the Comment column) and the passed-through metadata
+# columns. A non-ASCII character in any of them would be written in whatever
+# encoding is in use and could be misread by the LMD, so the writer refuses
+# up front instead of guessing -- "fail loudly, no silent guessing".
+# ---------------------------------------------------------------------------
+
+
+def test_write_palmrobo_rejects_non_ascii_in_a_point_name(tmp_path):
+    points = [Point(name="ROI_1_caf\u00e9", x=1.0, y=2.0, is_fiducial=False)]
+    metadata = [_sample_metadata()[0]]
+    out_path = tmp_path / "non_ascii_name.txt"
+
+    with pytest.raises(ValueError) as excinfo:
+        write_palmrobo(points, metadata, out_path)
+
+    message = str(excinfo.value)
+    assert "non-ASCII" in message
+    assert "Comment" in message  # names the field the bad text was found in
+    assert "ROI_1_caf" in message  # shows the offending value
+    assert "U+00E9" in message  # names the offending character
+    assert not out_path.exists()  # nothing is written on failure
+
+
+@pytest.mark.parametrize(
+    "field,column",
+    [
+        ("type", "Type"),
+        ("color", "Color"),
+        ("thickness", "Thickness"),
+        ("laser_function", "Laser function"),
+        ("cutshot", "CutShot"),
+        ("area", "Area"),
+        ("well", "Well"),
+        ("objective", "Objective"),
+    ],
+)
+def test_write_palmrobo_rejects_non_ascii_in_every_copied_metadata_column(
+    tmp_path, field, column
+):
+    """The passed-through columns come verbatim from the LMD's own export, so
+    they are checked too, not just the names. Each text column is tried in
+    turn with a micro sign, a plausible real-world offender."""
+    points = [Point(name="plain_name", x=1.0, y=2.0, is_fiducial=True)]
+    metadata = [_sample_metadata()[0]._replace(**{field: "10\u00b5m"})]
+    out_path = tmp_path / f"non_ascii_{field}.txt"
+
+    with pytest.raises(ValueError) as excinfo:
+        write_palmrobo(points, metadata, out_path)
+
+    message = str(excinfo.value)
+    assert "non-ASCII" in message
+    assert column in message
+    assert "U+00B5" in message
+    assert not out_path.exists()
+
+
+def test_write_palmrobo_non_ascii_error_identifies_which_row(tmp_path):
+    """With several rows, the message must say WHICH one (1-based position and
+    the point's name), so the operator can find it."""
+    points = _sample_points()
+    metadata = _sample_metadata()
+    metadata[2] = metadata[2]._replace(objective="63x \u00b0")  # third row
+    out_path = tmp_path / "non_ascii_row.txt"
+
+    with pytest.raises(ValueError) as excinfo:
+        write_palmrobo(points, metadata, out_path)
+
+    message = str(excinfo.value)
+    assert "row 3" in message
+    assert "ROI_0_center circle_40x" in message  # the third point's name
+    assert not out_path.exists()
+
+
+def test_write_palmrobo_non_ascii_is_rejected_for_any_encoding_argument(tmp_path):
+    """The check is about the TEXT, not about which encoding was requested: it
+    must also fire when encoding='cp1252' would have encoded the character
+    without error (a micro sign is valid cp1252), because the point is to avoid
+    writing characters whose encoding the LMD may not share."""
+    points = [Point(name="plain_name", x=1.0, y=2.0, is_fiducial=True)]
+    metadata = [_sample_metadata()[0]._replace(objective="10\u00b5m")]
+    out_path = tmp_path / "non_ascii_cp1252.txt"
+
+    with pytest.raises(ValueError, match="non-ASCII"):
+        write_palmrobo(points, metadata, out_path, encoding="cp1252")
+
+    assert not out_path.exists()
+
+
+# ---------------------------------------------------------------------------
+# Text that is not a string, and tab/newline/carriage-return inside copied text
+#
+# Found by an adversarial probe of the pre-write check. Both are rejected with
+# a clear error that names the column and row, BEFORE anything is written:
+#   - a non-str value in a text field would otherwise crash with an unhelpful
+#     "TypeError: 'int' object is not iterable" (a programming bug, not bad
+#     data, but the writer's contract is a specific, loud error);
+#   - the file is tab-separated with one physical line per row, so a tab,
+#     newline or carriage return inside a name or a copied metadata column
+#     would silently add a bogus column or split a row, and the LMD (or our own
+#     parser) would misread the file.
+# ---------------------------------------------------------------------------
+
+_TEXT_COLUMNS = [
+    ("type", "Type"),
+    ("color", "Color"),
+    ("thickness", "Thickness"),
+    ("laser_function", "Laser function"),
+    ("cutshot", "CutShot"),
+    ("area", "Area"),
+    ("well", "Well"),
+    ("objective", "Objective"),
+]
+
+
+@pytest.mark.parametrize("bad_value", [11, 0.0, None, b"bytes"])
+@pytest.mark.parametrize("field,column", _TEXT_COLUMNS)
+def test_write_palmrobo_rejects_non_string_values_in_text_columns(
+    tmp_path, field, column, bad_value
+):
+    points = [Point(name="plain_name", x=1.0, y=2.0, is_fiducial=True)]
+    metadata = [_sample_metadata()[0]._replace(**{field: bad_value})]
+    out_path = tmp_path / f"non_str_{field}.txt"
+
+    with pytest.raises(ValueError) as excinfo:
+        write_palmrobo(points, metadata, out_path)
+
+    message = str(excinfo.value)
+    assert column in message
+    assert "row 1" in message
+    assert "string" in message.lower()
+    assert type(bad_value).__name__ in message  # names the offending type
+    assert not out_path.exists()
+
+
+def test_write_palmrobo_rejects_a_non_string_point_name(tmp_path):
+    points = [Point(name=123, x=1.0, y=2.0, is_fiducial=True)]
+    metadata = [_sample_metadata()[0]]
+    out_path = tmp_path / "non_str_name.txt"
+
+    with pytest.raises(ValueError) as excinfo:
+        write_palmrobo(points, metadata, out_path)
+
+    assert "Comment" in str(excinfo.value)
+    assert "string" in str(excinfo.value).lower()
+    assert not out_path.exists()
+
+
+@pytest.mark.parametrize(
+    "bad_char,char_name",
+    [("\t", "TAB"), ("\n", "LINE FEED"), ("\r", "CARRIAGE RETURN")],
+)
+def test_write_palmrobo_rejects_layout_breaking_characters_in_a_point_name(
+    tmp_path, bad_char, char_name
+):
+    points = [Point(name=f"a{bad_char}b", x=1.0, y=2.0, is_fiducial=True)]
+    metadata = [_sample_metadata()[0]]
+    out_path = tmp_path / "layout_name.txt"
+
+    with pytest.raises(ValueError) as excinfo:
+        write_palmrobo(points, metadata, out_path)
+
+    message = str(excinfo.value)
+    assert "Comment" in message
+    assert "row 1" in message
+    assert char_name in message  # says WHICH control character it was
+    assert not out_path.exists()
+
+
+@pytest.mark.parametrize(
+    "bad_char,char_name",
+    [("\t", "TAB"), ("\n", "LINE FEED"), ("\r", "CARRIAGE RETURN")],
+)
+@pytest.mark.parametrize("field,column", _TEXT_COLUMNS)
+def test_write_palmrobo_rejects_layout_breaking_characters_in_every_text_column(
+    tmp_path, field, column, bad_char, char_name
+):
+    points = [Point(name="plain_name", x=1.0, y=2.0, is_fiducial=True)]
+    metadata = [_sample_metadata()[0]._replace(**{field: f"x{bad_char}y"})]
+    out_path = tmp_path / f"layout_{field}.txt"
+
+    with pytest.raises(ValueError) as excinfo:
+        write_palmrobo(points, metadata, out_path)
+
+    message = str(excinfo.value)
+    assert column in message
+    assert char_name in message
+    assert not out_path.exists()
+
+
+def test_write_palmrobo_layout_check_identifies_which_row(tmp_path):
+    points = _sample_points()
+    metadata = _sample_metadata()
+    metadata[3] = metadata[3]._replace(well="man\tual")  # fourth row
+    out_path = tmp_path / "layout_row.txt"
+
+    with pytest.raises(ValueError) as excinfo:
+        write_palmrobo(points, metadata, out_path)
+
+    message = str(excinfo.value)
+    assert "row 4" in message
+    assert "ROI_01_circle_center_40X" in message  # the fourth point's name
+    assert "Well" in message
+    assert not out_path.exists()
+
+
+def test_write_palmrobo_accepts_ordinary_punctuation_and_spaces_in_text(tmp_path):
+    """Regression guard: the new checks must not reject the ordinary ASCII
+    characters real files contain -- spaces, slashes, commas, dots, hyphens,
+    parentheses, digits (e.g. the real Objective text)."""
+    name = "ROI_0_center circle_40x (a/b, 1.5-2)"
+    points = [Point(name=name, x=1.0, y=2.0, is_fiducial=False)]
+    metadata = [_sample_metadata()[0]]  # objective has spaces, '/', '.', '-'
+    out_path = tmp_path / "ordinary_text.txt"
+
+    write_palmrobo(points, metadata, out_path)
+
+    text = out_path.read_text(encoding="utf-8")
+    assert name in text
+    assert "63x - LD Plan-Neofluar 63x/0.75 Korr M27" in text
+
+
+def test_write_palmrobo_still_accepts_plain_ascii_text_with_tabs_free_names(tmp_path):
+    """Regression guard: ordinary ASCII (letters, digits, spaces, punctuation)
+    is untouched by the new check, including the real sample's own text."""
+    points = [Point(name="ROI_0_center circle_40x", x=1.0, y=2.0, is_fiducial=False)]
+    metadata = [_sample_metadata()[0]]
+    out_path = tmp_path / "ascii_ok.txt"
+
+    write_palmrobo(points, metadata, out_path)
+
+    assert out_path.exists()
+    assert "ROI_0_center circle_40x" in out_path.read_text(encoding="utf-8")
+
+
+# ---------------------------------------------------------------------------
 # Direct structural comparison against the real, authoritative sample file
 # ---------------------------------------------------------------------------
 

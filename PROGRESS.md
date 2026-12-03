@@ -108,9 +108,12 @@ future resumption of work:
   `R_worst_case ~= 840.85` or the `~1090.8` missing-fiducial margin cited
   in the 2026-10-26 Notes entries below are properties of THIS SPECIFIC
   sample layout, not a guarantee about the real production slide design).
-- **PALMRobo file encoding** (Section 2.5/5 item 4) -- still unconfirmed
-  whether real exports are UTF-8, cp1252, or plain ASCII; parser currently
-  guesses UTF-8-first/cp1252-fallback.
+- **PALMRobo file encoding** (Section 2.5/5 item 4) -- the LMD's import
+  encoding is still unconfirmed (ask in the lab); parser guesses
+  UTF-8-first/cp1252-fallback. Every real file in the repo was checked on
+  2026-12-03 and is plain ASCII, so it has no effect on them, and
+  `write_palmrobo` now refuses non-string, tab/newline/carriage-return, or
+  non-ASCII text (see the 2026-12-03 item-6a entry at the end of this file).
 Bottom line: every test in this suite proves the CODE'S LOGIC/BRANCHING is
 correct, NOT that any specific numeric threshold is correct for real use.
 Before running this tool on an actual slide, revisit every item above
@@ -3726,3 +3729,42 @@ of the above. NEXT: Phase 2, starting with item 2.1 (YAML config module))
   earlier worry about "old saved files" was dropped as a non-issue (the saved
   matrix is the full transform; the stored scale/rotation/shear are only a
   readable summary of it).
+- **2026-12-03 (item 6a) -- PALMRobo file encoding: the writer now refuses text
+  it cannot safely write. Full suite: 338/338 passing (264 before).**
+  Checked every real PALMRobo file in the repo (the original sample and the four
+  re-exports): all plain ASCII (CRLF line endings), no non-ASCII byte anywhere,
+  so UTF-8 and cp1252 are identical for them. This does not prove the LMD can
+  never emit a non-ASCII character, so the question of what encoding the LMD
+  expects on import stays open for the lab. Decision (user): add a pre-write
+  guard rather than trust the guess.
+  `writer.py` gained `_check_text_fields_are_safe_to_write`, run at the top of
+  `write_palmrobo` BEFORE anything is written (a failure leaves no partial file).
+  It checks every text the writer copies from its inputs -- each point's name
+  (the Comment column) and the passed-through Type, Color, Thickness, Laser
+  function, CutShot, Area, Well, Objective columns -- and refuses, with a message
+  naming the 1-based row, the point's name, the column, the offending value and
+  character: (1) a value that is not a string; (2) a tab, line feed or carriage
+  return (the file is tab-separated, one line per row, so these would add a
+  bogus column or split a row); (3) any non-ASCII character, regardless of the
+  `encoding` argument (a micro sign is valid cp1252 but may not be what the LMD
+  expects). None triggers on real data: all six end-to-end runs behave as
+  before and no run mentions "Refusing to write".
+  **Process note (adversarial testing).** The first version checked only for
+  non-ASCII. The user asked "did you try an adversarial test?" -- it had not.
+  A throwaway probe (/tmp, not committed) of ~45 hostile inputs showed the
+  non-ASCII check itself held (look-alike and invisible characters, DEL vs
+  chr(128), a bad value in row 50 of 50, any encoding argument), but exposed
+  two real gaps: non-string values crashed with an unhelpful TypeError, and a
+  tab/newline/CR inside a name or copied column was written silently, corrupting
+  the layout. The agent then argued both were over-engineering (the parsers
+  always yield strings; a name read from a real PALMRobo file cannot contain a
+  tab or newline because the parser splits on them; only a non-LMD CSV could);
+  the user chose to add both anyway. Re-running the probe afterwards confirmed
+  every case is now rejected with a clear message. 78 new tests (non-ASCII in
+  the name and in each of the 8 metadata columns, non-string values for 4 bad
+  types across all columns, each of the 3 layout characters across all
+  columns, row identification, nothing written on failure, and regression
+  guards that ordinary spaces/slashes/commas/dots/hyphens/parentheses and the
+  real Objective text are untouched). Deliberately NOT guarded: an explicit
+  wide `encoding` such as utf-16 (a caller's choice; the check is on the
+  text, which is ASCII).
