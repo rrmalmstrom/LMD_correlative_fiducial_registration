@@ -681,6 +681,23 @@ def main() -> None:
     )
     sections.append(_build_roi_table(roi_rows))
     sections.append(f"\n![ROI measuring-objective table]({OUTPUT_ROI_TABLE_PNG.name})\n")
+    sections.append(
+        "\n**Methodology note, verified directly (not assumed):** the "
+        "roi10x/roi63x pair being compared here shares byte-identical "
+        "fiducials, so the two files' independently-fitted affine "
+        "transforms are effectively the same transform. Directly "
+        "comparing the RAW, untransformed roi10x/roi63x coordinates (no "
+        "affine fit applied at all) gives the IDENTICAL per-target (dx, "
+        "dy) values shown above (e.g. ROI_0_circle_center: raw (-7.70, "
+        "-2.50) µm vs. transformed (-7.70, -2.50) µm). In other words, "
+        "the -6.0/-2.8 µm offset above comes directly from the "
+        "underlying raw measurements themselves, not from any artifact "
+        "introduced by the affine-transform step — the transform is "
+        "methodologically correct and consistent with the rest of this "
+        "pipeline, but is not doing meaningful work to produce this "
+        "particular number. See the generated README's "
+        "\"Follow-up verification\" note for the full explanation.\n"
+    )
 
     sections.append(
         "\n## Question 4: ROI registration accuracy — the real \"how close will the LMD actually land\" metric\n"

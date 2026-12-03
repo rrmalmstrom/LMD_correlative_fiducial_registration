@@ -468,6 +468,23 @@ confirming the result is a genuine property of the 10x-vs-63x
 measurement itself, independent of which fiducial pattern/objective
 happened to be used for the registration.
 
+**Follow-up verification, per direct user question** ("if the transform
+values have this consistent offset, shouldn't the RAW values also have a
+similar consistent offset?"): checked directly by comparing the roi10x
+and roi63x files' RAW, untransformed coordinates with NO affine fit
+applied at all. The raw-coordinate (dx, dy) values are IDENTICAL,
+target-for-target, to the pipeline's transformed results above (e.g.
+ROI_0_circle_center: raw (-7.70, -2.50) µm vs. transformed (-7.70,
+-2.50) µm). This confirms directly (not just inferred) that because the
+roi10x/roi63x pair's fiducials are byte-identical, their two
+independently-fitted affine transforms are close enough to the SAME
+transform that applying "the same transform to both sides" doesn't
+change the relative comparison at all here — the result is mathematically
+equivalent to a raw-coordinate comparison in this specific case. The
+affine step is methodologically correct and consistent with the rest of
+this project's pipeline, but is NOT doing meaningful work to produce
+this particular number.
+
 **Result**: switching from a 10x to a 63x objective to locate the same
 physical ROI target shifts the resulting LMD-frame position by, on
 average, **6.6 µm** (range 5.7–8.1 µm across the 8 targets). Critically,
