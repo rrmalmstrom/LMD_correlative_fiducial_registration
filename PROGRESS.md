@@ -3715,7 +3715,14 @@ of the above. NEXT: Phase 2, starting with item 2.1 (YAML config module))
   imagers mount slides sideways (default [0, 180] everywhere for now);
   `rotation_tolerance` and all other thresholds uncalibrated; on a mirrored
   imager the sign of a real slant inverts (no longer relevant: `max_shear`
-  limits only the size of the slant -- see the follow-up below);
-  `black --check .` over the
-  whole repo still flags 14 older analysis scripts under scripts/ that predate
-  this work (untouched).
+  limits only the size of the slant -- see the follow-up below).
+  RESOLVED LATER THE SAME DAY: the 14 older analysis scripts under scripts/
+  that `black --check .` flagged were reformatted in a separate formatting-
+  only commit (AST-identical), so the whole repo now passes `black --check .`.
+  `save_transform`/`load_transform` (core.py, plan item 1.9) are NOT called by
+  `lmd-register` or `lmd-preview-qc` -- only by their own round-trip tests --
+  so no transform files are ever written and no stored rotation/shear numbers
+  are consumed; the feature was deliberately kept (user decision) and the
+  earlier worry about "old saved files" was dropped as a non-issue (the saved
+  matrix is the full transform; the stored scale/rotation/shear are only a
+  readable summary of it).

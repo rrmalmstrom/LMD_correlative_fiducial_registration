@@ -248,9 +248,13 @@ bug is not left in place just because real data is unlikely to hit it.)
   uncalibrated (item 1, parked until fiducial pattern/objectives are decided).
 - The measured-vs-intended and bounds checks are the real protection against the
   failure modes an unexpected rotation can signal; not changed here.
-- Older saved transform YAML files from flipped fits store the old
-  (convention-dependent) rotation/shear; nothing in the code makes decisions from
-  loaded values, so no migration is planned.
+- (RESOLVED, non-issue.) `save_transform`/`load_transform` are not called by
+  either command, so no transform files are ever written, and nothing reads
+  stored rotation/shear back to make a decision; the saved matrix is the full
+  transform and the stored scale/rotation/shear are only a readable summary.
+  The unused feature was kept deliberately (user decision).
+- (RESOLVED.) The 14 older analysis scripts that `black --check .` flagged were
+  reformatted in a separate formatting-only commit; the whole repo now passes.
 
 ## Sequence
 1. Probe skimage for the remaining open point (rotation under flips — shear
