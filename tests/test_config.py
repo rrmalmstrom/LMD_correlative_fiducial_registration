@@ -268,19 +268,24 @@ def test_example_config_file_loads_with_correct_numeric_types():
         "max_condition_number",
         "rigid_residual_threshold",
         "rotation_tolerance",
+        "max_shear",
     ]
     for key in numeric_keys:
         assert isinstance(
             defaults[key], (int, float)
         ), f"defaults['{key}'] = {defaults[key]!r} is not numeric (type {type(defaults[key])})"
 
-    for key in ["scale_range", "shear_range"]:
-        assert isinstance(defaults[key], list)
-        assert len(defaults[key]) == 2
-        for v in defaults[key]:
-            assert isinstance(
-                v, (int, float)
-            ), f"defaults['{key}'] contains a non-numeric value: {v!r}"
+    # max_shear is ONE non-negative limit on the SIZE of the slant (direction
+    # ignored), not a signed [min, max] pair.
+    assert defaults["max_shear"] >= 0
+
+    # scale_range remains a [min, max] pair.
+    assert isinstance(defaults["scale_range"], list)
+    assert len(defaults["scale_range"]) == 2
+    for v in defaults["scale_range"]:
+        assert isinstance(
+            v, (int, float)
+        ), f"defaults['scale_range'] contains a non-numeric value: {v!r}"
 
     # expected_rotations is a LIST of angles (degrees), not a [min, max] pair:
     # any number of expected orientations, e.g. [0, 180] or [0, 90, 180, 270].
@@ -291,9 +296,12 @@ def test_example_config_file_loads_with_correct_numeric_types():
             v, (int, float)
         ), f"defaults['expected_rotations'] contains a non-numeric value: {v!r}"
 
-    # The old single-interval key was REPLACED (it could never express
-    # "near 0 or near 180 but not in between"); it must not linger.
+    # The old single-interval keys were REPLACED (rotation_range could never
+    # express "near 0 or near 180 but not in between"; the signed shear_range
+    # pair was thousands of times looser than real data and ambiguous on
+    # mirrored imagers); they must not linger.
     assert "rotation_range" not in defaults
+    assert "shear_range" not in defaults
 
     assert isinstance(defaults["expected_flip"], bool)
 

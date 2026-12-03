@@ -423,16 +423,24 @@ def test_check_loo_cv_uses_real_leave_one_out_cv_output_end_to_end():
 # (warn) above.
 #
 # UNITS NOTE: TransformResult.rotation/.shear are in RADIANS (per core.py's
-# own docstring), but the config's rotation_range/shear_range are
-# documented (plan Section 2.1, config/qc_thresholds.example.yaml) in
-# DEGREES -- check_transform_sanity must convert radians->degrees before
-# comparing against the configured range. Tested explicitly below.
+# own docstring), but the config's expected_rotations/rotation_tolerance/
+# max_shear are documented (plan Section 2.1,
+# config/qc_thresholds.example.yaml) in DEGREES -- the checks must convert
+# radians->degrees before comparing. Tested explicitly below.
+#
+# SHEAR is a single per-imager limit, `max_shear` (degrees), on the SIZE of the
+# slant (direction ignored). It replaced the old [min, max] `shear_range`
+# pair: the 45-degree placeholder was thousands of times looser than the real
+# 0.005-0.012 degree data, and a signed pair is ambiguous on mirrored imagers
+# (a real slant's sign inverts on a flipped fit). _SANITY_CONFIG uses a
+# generous 45.0 so that tests which are NOT about shear are unaffected;
+# shear-specific tests below pass their own tighter values.
 
 _SANITY_CONFIG = {
     "scale_range": [0.001, 1000.0],
     "expected_rotations": [0.0, 180.0],
     "rotation_tolerance": 5.0,
-    "shear_range": [-45.0, 45.0],
+    "max_shear": 45.0,
     "expected_flip": False,
 }
 
@@ -553,16 +561,70 @@ def test_check_transform_sanity_flipped_fit_genuine_shear_other_flip_convention_
     assert result.passed is False
 
 
-def test_check_transform_sanity_flipped_fit_with_small_genuine_shear_respects_tight_range():
+def test_check_transform_sanity_flipped_fit_with_small_genuine_shear_respects_tight_limit():
     """A real 10 deg slant on a mirrored fit (reported 170 deg) must be judged
-    as 10 deg: it passes the default +/-45 range but fails a tight +/-5 range
+    as 10 deg: it passes the generous 45 deg limit but fails a tight 5 deg limit
     -- proving real shear on a mirrored imager is still caught."""
     import math
 
     transform = _transform(shear=math.radians(170.0), flip_detected=True)
     assert check_transform_sanity(transform, _SANITY_CONFIG).passed is True
-    tight = {**_SANITY_CONFIG, "shear_range": [-5.0, 5.0]}
+    tight = {**_SANITY_CONFIG, "max_shear": 5.0}
     assert check_transform_sanity(transform, tight).passed is False
+
+
+def test_check_transform_sanity_max_shear_is_direction_independent():
+    """`max_shear` limits the SIZE of the slant, not its direction: +x and -x
+    degrees must get the same verdict. This is what removes the old
+    signed-range problem (a real slant's sign inverts on a mirrored fit)."""
+    import math
+
+    limit = {**_SANITY_CONFIG, "max_shear": 1.0}
+    for flip in (False, True):
+        for shear_deg in (0.5, -0.5):  # inside the limit, both directions
+            t = _transform(shear=math.radians(shear_deg), flip_detected=flip)
+            assert check_transform_sanity(t, limit).passed is True, (flip, shear_deg)
+        for shear_deg in (1.5, -1.5):  # outside the limit, both directions
+            t = _transform(shear=math.radians(shear_deg), flip_detected=flip)
+            assert check_transform_sanity(t, limit).passed is False, (flip, shear_deg)
+
+
+def test_check_transform_sanity_max_shear_boundary_is_inclusive():
+    """Exactly at the limit passes; just beyond it fails (same convention as
+    the rotation tolerance)."""
+    import math
+
+    limit = {**_SANITY_CONFIG, "max_shear": 0.1}
+    at = _transform(shear=math.radians(0.1))
+    beyond = _transform(shear=math.radians(0.11))
+    assert check_transform_sanity(at, limit).passed is True
+    assert check_transform_sanity(beyond, limit).passed is False
+
+
+def test_check_transform_sanity_real_slidepos_shear_values_pass_the_placeholder_limit():
+    """The real fitted shear values from the calibration dataset (largest
+    |shear| after wrapping: 0.0942 deg, slidepos3 circle 63X variant A; the
+    mirrored ones are reported near +/-180) must pass the shipped 0.1 deg
+    placeholder -- a regression guard that the placeholder is not tighter than
+    the real data it was chosen against. (The margin on variant A is thin.)"""
+    import math
+
+    placeholder = {**_SANITY_CONFIG, "max_shear": 0.1}
+    cases = [
+        (-0.0120, False),  # slidepos2 circle 40X
+        (-0.0053, False),  # slidepos2 cross 40X
+        (179.9925, True),  # slidepos3 circle 10X
+        (179.9891, True),  # slidepos3 circle 40X
+        (179.9058, True),  # slidepos3 circle 63X variant A (largest: 0.0942)
+        (179.9359, True),  # slidepos3 circle 63X variant B
+        (179.9908, True),  # slidepos3 cross 10X
+        (179.9874, True),  # slidepos3 cross 40X
+        (179.9828, True),  # slidepos3 cross 63X
+    ]
+    for reported_deg, flipped in cases:
+        t = _transform(shear=math.radians(reported_deg), flip_detected=flipped)
+        result = check_transform_sanity(t, placeholder)
+        assert result.passed is True, (reported_deg, result.message)
 
 
 def test_check_transform_sanity_reports_both_raw_and_normalized_shear_in_details():
@@ -584,7 +646,7 @@ def test_check_transform_sanity_ignores_rotation_entirely():
 
     config_without_rotation_keys = {
         "scale_range": [0.001, 1000.0],
-        "shear_range": [-45.0, 45.0],
+        "max_shear": 45.0,
     }
     transform = _transform(rotation=math.radians(45.0))
     result = check_transform_sanity(transform, config_without_rotation_keys)
@@ -1116,7 +1178,7 @@ _FULL_CONFIG = {
     "scale_range": [0.001, 1000.0],
     "expected_rotations": [0.0, 180.0],
     "rotation_tolerance": 5.0,
-    "shear_range": [-45.0, 45.0],
+    "max_shear": 45.0,
     "margin_fraction": 0.5,
     "bounds_expansion_factor": 1.25,
     "expected_flip": False,

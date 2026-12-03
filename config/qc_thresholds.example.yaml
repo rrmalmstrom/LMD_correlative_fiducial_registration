@@ -29,17 +29,29 @@ defaults:
   # 1.0 = warn if estimated interior error exceeds the full target radius.
   tolerance_fraction: 1.0
 
-  # Recovered affine-transform parameter sanity ranges (a HARD failure if
-  # outside the range -- a bad scale usually means a units mismatch, a big
-  # shear means the axes are not square to each other).
+  # Recovered affine-transform sanity limits (a HARD failure if exceeded -- a
+  # bad scale usually means a units mismatch, a big shear means the axes are
+  # not square to each other).
   scale_range: [0.001, 1000.0]
 
-  # Shear range, in degrees. A mirrored (flipped) fit is reported by the
-  # fitting library with shear near +/-180 degrees -- that is the mirror
-  # itself, not a slant -- so the check compares the shear modulo 180
-  # degrees. The SAME range therefore applies to flipped and unflipped
-  # instruments.
-  shear_range: [-45.0, 45.0]
+  # Largest acceptable shear (slant of the axes away from square), in
+  # degrees. ONE number, applied to the SIZE of the slant -- which way it
+  # leans is ignored. (It replaced a signed [min, max] shear_range pair that
+  # was ambiguous on mirrored imagers, where the sign of a real slant
+  # inverts.) A mirrored (flipped) fit is reported by the fitting library
+  # with shear near +/-180 degrees -- that is the mirror itself, not a slant
+  # -- so the check compares the shear modulo 180 degrees; the SAME limit
+  # therefore applies to flipped and unflipped instruments. Set it per
+  # instrument in its own block under "instruments" if one is looser.
+  #
+  # PLACEHOLDER -- NOT CALIBRATED: 0.1 was chosen by hand (it is NOT derived
+  # from any measurement). The idealized same-slide / same-technician /
+  # same-LMD calibration data showed 0.005-0.012 degrees, with one outlier at
+  # 0.094 (slidepos3 circle 63X variant A, the suspect mislabeled-row file),
+  # so 0.1 leaves a thin margin there. Real cross-instrument shear is unknown
+  # until the lab tests; revisit then. Unlike rotation, shear exceeding this
+  # BLOCKS the run.
+  max_shear: 0.1
 
   # Expected slide rotations, in degrees, as a LIST (not a [min, max] pair).
   # The affine fit absorbs any rotation, so an unexpected rotation does NOT

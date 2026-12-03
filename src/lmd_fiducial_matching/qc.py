@@ -480,18 +480,27 @@ def check_transform_sanity(transform: TransformResult, config: dict) -> CheckRes
     advisory heads-up about an unexpected setup, handled by
     `check_rotation_expectation` against a per-imager set of expected
     angles. This function therefore reads only `scale_range` and
-    `shear_range` from `config`.
+    `max_shear` from `config`.
 
-    `config` must contain `scale_range` and `shear_range` (both [min, max]
-    pairs). `shear_range` is in DEGREES (plan Section 2.1,
+    **Shear is a single per-imager limit, `max_shear` (REVISED, user
+    direction):** it replaced the old signed `[min, max]` `shear_range`
+    pair. The 45-degree placeholder was thousands of times looser than the
+    real data (0.005-0.012 degrees) and could never catch a realistic
+    problem, and a signed pair is ambiguous on mirrored imagers (the sign of
+    a real slant inverts on a flipped fit). `max_shear` limits the SIZE of
+    the slant, direction ignored, so the sign question disappears.
+
+    `config` must contain `scale_range` ([min, max]) and `max_shear` (a
+    non-negative number). `max_shear` is in DEGREES (plan Section 2.1,
     config/qc_thresholds.example.yaml) -- but `transform.shear` is in
     RADIANS (per TransformResult's own docstring), so this function
-    converts radians->degrees before comparing.
+    converts radians->degrees before comparing. Exactly at the limit
+    passes; beyond it fails.
 
     An out-of-range scale is flagged as "likely units mismatch or parsing
     bug" (plan Section 1.3's units-detection strategy -- e.g. an
     instrument accidentally reporting nanometers where micrometers are
-    expected produces a ~1000x scale). An out-of-range shear is flagged
+    expected produces a ~1000x scale). Shear beyond `max_shear` is flagged
     as "non-orthogonal axes."
 
     `severity` is always "fail" -- an implausible scale/shear is a
@@ -499,7 +508,7 @@ def check_transform_sanity(transform: TransformResult, config: dict) -> CheckRes
     current `passed` value.
     """
     scale_min, scale_max = config["scale_range"]
-    shear_min_deg, shear_max_deg = config["shear_range"]
+    max_shear_deg = config["max_shear"]
 
     sx, sy = transform.scale
     rotation_deg = math.degrees(transform.rotation)
@@ -522,10 +531,10 @@ def check_transform_sanity(transform: TransformResult, config: dict) -> CheckRes
             "mismatch or parsing bug."
         )
 
-    if not (shear_min_deg <= shear_deg <= shear_max_deg):
+    if abs(shear_deg) > max_shear_deg:
         problems.append(
-            f"shear ({shear_deg:.4g} deg) is outside the configured range "
-            f"[{shear_min_deg:.4g}, {shear_max_deg:.4g}] deg -- likely "
+            f"shear ({abs(shear_deg):.4g} deg, direction ignored) exceeds the "
+            f"configured maximum of {max_shear_deg:.4g} deg -- likely "
             "non-orthogonal axes."
         )
 
@@ -535,7 +544,7 @@ def check_transform_sanity(transform: TransformResult, config: dict) -> CheckRes
         "shear_deg": shear_deg,
         "shear_deg_reported": shear_deg_reported,
         "scale_range": [scale_min, scale_max],
-        "shear_range_deg": [shear_min_deg, shear_max_deg],
+        "max_shear_deg": max_shear_deg,
     }
 
     if problems:
@@ -1005,7 +1014,7 @@ def run_qc_checks(
 
     `resolved_config` must contain every key the 3.1-3.5 checks need:
     `residual_rms_threshold`, `tolerance_fraction`, `scale_range`,
-    `expected_rotations`, `rotation_tolerance`, `shear_range`,
+    `expected_rotations`, `rotation_tolerance`, `max_shear`,
     `expected_flip`, `max_condition_number`, `bounds_expansion_factor`
     (plan Section 2.1).
 

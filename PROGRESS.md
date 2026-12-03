@@ -40,10 +40,16 @@ future resumption of work:
 - `tolerance_fraction` (config, Phase 3's `check_loo_cv`, 3.2) -- default
   placeholder 1.0; needs real-world validation against actual target
   sizes/LMD cutting precision.
-- `scale_range` / `shear_range` (config, Phase 3's `check_transform_sanity`,
-  3.3) -- placeholder sanity bounds; not yet tied to any real instrument's
-  expected behavior. (The old `rotation_range` was REMOVED on 2026-12-03:
-  see the dated entry at the end of this file.)
+- `scale_range` (config, Phase 3's `check_transform_sanity`, 3.3) --
+  placeholder sanity bound; not yet tied to any real instrument's expected
+  behavior.
+- `max_shear` (placeholder 0.1 degrees, chosen by hand, NOT derived from any
+  measurement) (config, `check_transform_sanity`, 3.3, a hard FAIL) -- ONE
+  per-imager limit on the size of the slant, direction ignored. The idealized
+  calibration data showed 0.005-0.012 degrees, with one outlier at 0.094
+  (slidepos3 circle 63X variant A), so 0.1 leaves only a thin margin there.
+  (The old `rotation_range` and signed `shear_range` pair were REMOVED on
+  2026-12-03: see the dated entry at the end of this file.)
 - `expected_rotations` (default `[0.0, 180.0]`) / `rotation_tolerance`
   (placeholder 2.0 degrees, chosen by hand, not derived from any measurement)
   (config, `check_rotation_expectation`, 3.3,
@@ -3708,7 +3714,8 @@ of the above. NEXT: Phase 2, starting with item 2.1 (YAML config module))
   **Known limits, deliberately left as notes (in the plan file):** which real
   imagers mount slides sideways (default [0, 180] everywhere for now);
   `rotation_tolerance` and all other thresholds uncalibrated; on a mirrored
-  imager an ASYMMETRIC `shear_range` would see the sign of a real slant
-  inverted (irrelevant for the symmetric default); `black --check .` over the
+  imager the sign of a real slant inverts (no longer relevant: `max_shear`
+  limits only the size of the slant -- see the follow-up below);
+  `black --check .` over the
   whole repo still flags 14 older analysis scripts under scripts/ that predate
   this work (untouched).

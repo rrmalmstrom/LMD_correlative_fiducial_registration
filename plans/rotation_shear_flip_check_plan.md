@@ -324,3 +324,32 @@ sub-folder).
   rule. Variants A/B still fail only on the 1.0 µm RMS placeholder.
 - Output/report/plots PDF are produced in every run; output file only for
   completed runs.
+
+## Follow-up (2026-12-03, same session): `shear_range` replaced by `max_shear`
+Prompted by discussion of the "asymmetric `shear_range` inverts on mirrored
+imagers" limit. The user observed that the +/-45 degree shear range is
+unrealistically large (real fitted shear was 0.005-0.012 degrees) and asked for
+it to be handled like the expected rotation, with instrument-specific
+expectations.
+- `shear_range: [min, max]` is REPLACED by a single `max_shear` (degrees):
+  the largest acceptable SIZE of the slant, direction ignored, applied to the
+  shear after the modulo-180 wrap. Setting it per imager under `instruments:`
+  works through the normal config merge (a block overrides `defaults`).
+  Direction-independence removes the mirrored-imager sign problem entirely.
+- Kept a hard "fail" (user choice), unlike rotation which only warns: shear
+  that large also hints at wrong fiducial matching or a units problem.
+- Placeholder `max_shear: 0.1` (user-chosen, NOT derived from any
+  measurement). Real wrapped |shear| over the 9 calibration fits: 0.0053-0.0172
+  degrees, except slidepos3 circle 63X variant A at 0.0942 (the suspect
+  mislabeled-row file) -- so 0.1 passes all of them but with a thin margin on
+  that one. Uncalibrated until the lab tests.
+- Tests: 3 new `check_transform_sanity` tests (direction independence on both
+  flip states, inclusive boundary, regression guard that the real slidepos
+  shear values pass the 0.1 placeholder); the existing shear tests and the
+  shared configs moved from `shear_range` to `max_shear`; test_config asserts
+  `max_shear` is numeric and non-negative and that `shear_range` is gone.
+  264 tests passing (261 before).
+- Re-run of the 6 real files with the new limit: same outcomes as before
+  (slidepos2 completes with `expected_flip: false`, slidepos3 40X completes
+  with `expected_flip: true`, the opposite flip direction fails, variants A/B
+  still fail only on the 1.0 um RMS placeholder) -- no shear failure anywhere.
