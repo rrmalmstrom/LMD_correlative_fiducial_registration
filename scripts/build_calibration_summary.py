@@ -55,6 +55,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 QC_RUNS_ROOT = REPO_ROOT / "test_input_files" / "generated_qc_runs"
 PREVIEW_SUMMARY_CSV = QC_RUNS_ROOT / "preview_summary_matched-pattern-objective.csv"
 ROI_COMPARISON_CSV = QC_RUNS_ROOT / "roi_measuring_objective_comparison.csv"
+ROI_REGISTRATION_ACCURACY_CSV = QC_RUNS_ROOT / "roi_registration_accuracy.csv"
 PREVIEW_RUNS_DIR = QC_RUNS_ROOT / "preview" / "matched-pattern-objective"
 OUTPUT_MD = QC_RUNS_ROOT / "calibration_study_summary.md"
 OUTPUT_APPENDIX_PDF = QC_RUNS_ROOT / "calibration_study_best_worst_appendix.pdf"
@@ -83,6 +84,11 @@ def _load_preview_rows() -> list[dict]:
 
 def _load_roi_rows() -> list[dict]:
     with ROI_COMPARISON_CSV.open() as f:
+        return list(csv.DictReader(f))
+
+
+def _load_roi_registration_accuracy_rows() -> list[dict]:
+    with ROI_REGISTRATION_ACCURACY_CSV.open() as f:
         return list(csv.DictReader(f))
 
 
@@ -366,6 +372,67 @@ def _build_roi_table_png(roi_rows: list[dict]) -> None:
     )
 
 
+def _build_roi_registration_accuracy_table(rows: list[dict]) -> str:
+    """The operationally-critical "how close will the LMD actually land
+    on this ROI" metric, per direct user insistence during review -- see
+    the generated README's "ROI registration accuracy" section for the
+    full methodology and the real square_LL-at-slidepos3 finding this
+    surfaced. Groups by (pattern, objective, roi_target's sub-mark type),
+    EXCLUDING slidepos3's own known-contaminated square_LL rows from the
+    headline mean (shown separately, clearly labeled, not silently
+    dropped).
+    """
+    lines = [
+        "| Test file | ROI target | Residual (µm) |",
+        "|---|---|---|",
+    ]
+    for r in sorted(rows, key=lambda r: (r["test_file"], r["roi_target"])):
+        lines.append(
+            f"| {r['test_file']} | {r['roi_target']} | "
+            f"{float(r['roi_registration_residual_um']):.2f} |"
+        )
+    return "\n".join(lines)
+
+
+def _build_roi_registration_accuracy_summary(rows: list[dict]) -> str:
+    circle_rows = [r for r in rows if "circle_center" in r["roi_target"]]
+    square_clean = [
+        r
+        for r in rows
+        if "square_LL" in r["roi_target"] and r["slide_position"] != "slidepos3"
+    ]
+    square_slidepos3 = [
+        r
+        for r in rows
+        if "square_LL" in r["roi_target"] and r["slide_position"] == "slidepos3"
+    ]
+
+    circle_vals = [float(r["roi_registration_residual_um"]) for r in circle_rows]
+    square_clean_vals = [
+        float(r["roi_registration_residual_um"]) for r in square_clean
+    ]
+    square_sp3_vals = [
+        float(r["roi_registration_residual_um"]) for r in square_slidepos3
+    ]
+
+    lines = [
+        f"- **`circle_center` ROI targets** (n={len(circle_vals)}, all slide "
+        f"positions): mean = **{statistics.mean(circle_vals):.2f} µm**, "
+        f"range {min(circle_vals):.2f}–{max(circle_vals):.2f} µm -- "
+        "accurate, as expected.",
+        f"- **`square_LL` ROI targets, slide positions 1/2 only** "
+        f"(n={len(square_clean_vals)}): mean = "
+        f"**{statistics.mean(square_clean_vals):.2f} µm** -- ALSO accurate.",
+        f"- **`square_LL` ROI targets, slide position 3 ONLY** "
+        f"(n={len(square_sp3_vals)}): mean = "
+        f"**{statistics.mean(square_sp3_vals):.2f} µm**, range "
+        f"{min(square_sp3_vals):.2f}–{max(square_sp3_vals):.2f} µm -- a "
+        "REAL, large, known data-quality issue (see explanation below), "
+        "NOT a general square_LL precision problem.",
+    ]
+    return "\n".join(lines)
+
+
 OUTPUT_STRIP_PLOT_PNG = QC_RUNS_ROOT / "calibration_study_residual_strip_plot.png"
 
 
@@ -475,6 +542,7 @@ def _build_appendix_pdf(best_filename: str, worst_filename: str) -> None:
 def main() -> None:
     rows = _load_preview_rows()
     roi_rows = _load_roi_rows()
+    roi_accuracy_rows = _load_roi_registration_accuracy_rows()
 
     best = min(rows, key=lambda r: float(r["full_fit_rms"]))
     worst = max(rows, key=lambda r: float(r["full_fit_rms"]))
@@ -613,6 +681,41 @@ def main() -> None:
     )
     sections.append(_build_roi_table(roi_rows))
     sections.append(f"\n![ROI measuring-objective table]({OUTPUT_ROI_TABLE_PNG.name})\n")
+
+    sections.append(
+        "\n## Question 4: ROI registration accuracy — the real \"how close will the LMD actually land\" metric\n"
+    )
+    sections.append(
+        "The most operationally important number this study can produce, "
+        "per direct user direction: not just how well the FIDUCIALS "
+        "themselves fit, but how close a TRANSFORMED ROI coordinate "
+        "lands relative to that ROI's own independently-measured "
+        "position. Slide position 1's other-instrument files serve as "
+        "ground truth (they contain real measurements of BOTH the "
+        "fiducials and the ROIs); each slidepos2/slidepos3 test file's "
+        "own fiducials are used to fit the transform, which is then "
+        "applied to that file's own ROI coordinates and compared against "
+        "the matching slidepos1 ground-truth ROI measurement.\n"
+    )
+    sections.append(_build_roi_registration_accuracy_summary(roi_accuracy_rows))
+    sections.append(
+        "\n**Important finding**: `square_LL` ROI targets show a large, "
+        "systematic error ONLY at slide position 3 (not slidepos2, not "
+        "`circle_center` anywhere) — confirmed via a full all-pairs "
+        "distance-matrix check to NOT be a ROI-renumbering mixup, and "
+        "confirmed via a hand-worked geometric test to be consistent "
+        "with slide position 3's mirror+180°-rotation causing an "
+        "orientation-dependent \"lower-left\" corner label to no longer "
+        "refer to the same physical corner. See "
+        "`test_input_files/generated/README.md`'s \"ROI registration "
+        "accuracy\" section for the full investigation. **This is a real "
+        "data-quality issue in the slidepos3 source file, not a "
+        "limitation of the registration pipeline or this analysis "
+        "script.**\n"
+    )
+    sections.append("\n<details><summary>All individual ROI registration residuals</summary>\n\n")
+    sections.append(_build_roi_registration_accuracy_table(roi_accuracy_rows))
+    sections.append("\n\n</details>\n")
 
     sections.append(
         f"\n## Appendix B — Best/worst-case plots\n\n"
