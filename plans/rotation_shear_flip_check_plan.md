@@ -92,7 +92,7 @@ matrices through `AffineTransform.from_estimate`, exactly as
 ### 1. Config (`config/qc_thresholds.example.yaml`, `config.py` consumers, tests)
 - REMOVE `rotation_range: [min, max]` (and its "can never fire" warning comment).
 - ADD `expected_rotations: [0.0, 180.0]` (degrees; list of angles) and
-  `rotation_tolerance: 5.0` (degrees; PLACEHOLDER, uncalibrated — lab tests still
+  `rotation_tolerance: 2.0` (degrees; PLACEHOLDER, uncalibrated — originally drafted as 5.0, set to 2.0 by the user after seeing the real rotations; lab tests still
   pending; real rotations in the idealized data are 0.02°–0.07° from expected).
 - Comment: a per-instrument block may override `expected_rotations`, e.g. an
   imager that mounts slides sideways → `[0, 90, 180, 270]`.
@@ -244,7 +244,7 @@ bug is not left in place just because real data is unlikely to hit it.)
 - Which real imagers mount slides sideways (need 90°/270° in their
   `expected_rotations`) is unknown until lab tests; default `[0, 180]` applies
   everywhere for now.
-- `rotation_tolerance` (5° placeholder) and all other thresholds remain
+- `rotation_tolerance` (2° placeholder, chosen by hand) and all other thresholds remain
   uncalibrated (item 1, parked until fiducial pattern/objectives are decided).
 - The measured-vs-intended and bounds checks are the real protection against the
   failure modes an unexpected rotation can signal; not changed here.
@@ -318,7 +318,7 @@ sub-folder).
   2.642 µm). No "shear 180°" message any more.
 - **`expected_flip: true`:** slidepos3 cross 40X and circle 40X COMPLETE with
   every check passing (cross: RMS 0.377 µm, shear -0.0126°, rotation -0.064°
-  within 5° of expected 0°, flip matches, no warnings). Slidepos2 cross/circle
+  within the tolerance of expected 0° (tolerance was 5° at the time of this run; now 2°), flip matches, no warnings). Slidepos2 cross/circle
   now FAIL on the flip check in the opposite direction ("Flip detection (False)
   does NOT match ... expected_flip=True") — confirming the both-directions
   rule. Variants A/B still fail only on the 1.0 µm RMS placeholder.

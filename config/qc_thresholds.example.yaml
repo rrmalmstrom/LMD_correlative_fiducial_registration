@@ -53,10 +53,15 @@ defaults:
   #   expected_rotations: [0.0, 90.0, 180.0, 270.0]
   expected_rotations: [0.0, 180.0]
 
-  # PLACEHOLDER (uncalibrated): degrees of slack around each expected
-  # rotation. Needs real mounting-repeatability data from the lab tests; the
-  # idealized same-LMD calibration data only showed 0.02-0.07 degrees.
-  rotation_tolerance: 5.0
+  # PLACEHOLDER -- NOT CALIBRATED: degrees of slack around each expected
+  # rotation. The value 2.0 was chosen by hand (it is NOT derived from any
+  # measurement); it only needs to be comfortably larger than the idealized
+  # same-slide / same-technician / same-LMD calibration data, which showed
+  # rotations only 0.02-0.07 degrees from expected. Real cross-instrument
+  # mounting repeatability is unknown until the lab tests; revisit then. A
+  # rotation outside this tolerance only produces a WARNING (it never blocks a
+  # run).
+  rotation_tolerance: 2.0
 
   # Correspondence decisiveness margin threshold = margin_fraction * R_worst_case.
   # This is a PURE GEOMETRY fraction (Section 1.2.3) — it does NOT need

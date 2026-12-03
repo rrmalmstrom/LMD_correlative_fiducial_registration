@@ -45,7 +45,8 @@ future resumption of work:
   expected behavior. (The old `rotation_range` was REMOVED on 2026-12-03:
   see the dated entry at the end of this file.)
 - `expected_rotations` (default `[0.0, 180.0]`) / `rotation_tolerance`
-  (placeholder 5.0 degrees) (config, `check_rotation_expectation`, 3.3,
+  (placeholder 2.0 degrees, chosen by hand, not derived from any measurement)
+  (config, `check_rotation_expectation`, 3.3,
   severity "warn" only) -- uncalibrated. The default expected set is a
   guess; which real imagers mount slides sideways (and so need 90/270) is
   unknown until lab tests. The idealized same-LMD calibration data only
