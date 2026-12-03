@@ -631,6 +631,85 @@ does NOT affect `circle_center` targets, NOT affect `square_LL` at
 slide positions 1/2, and does NOT affect any fiducial-only residual
 reported elsewhere in this README.
 
+## Why are clean ROI registration residuals higher than fiducial full-fit RMS?
+
+Per direct observation during review: even EXCLUDING the known
+`square_LL`/slidepos3 contamination above, the remaining CLEAN ROI
+registration residual (~1.9 µm mean) is consistently somewhat HIGHER
+than the SAME file's fiducial full-fit RMS (~0.5-1 µm at the "good"
+10X/40X conditions). Two concrete hypotheses for why were tested
+DIRECTLY against the real data (not assumed):
+
+### Hypothesis 1 — REJECTED: "the affine transform extrapolates poorly outside the region it was fit to"
+
+If an affine transform fit on the 5 fiducials generalizes worse the
+farther a point is from that fiducial constellation, ROI registration
+residual should INCREASE with the ROI's distance from the fiducial
+centroid. Tested directly via
+`scripts/analyze_roi_residual_vs_distance.py` across all 44 clean
+comparisons: Pearson correlation(residual, distance-from-centroid) =
+**-0.195** -- essentially flat/zero, if anything very slightly negative.
+Residual does NOT grow with distance. **This hypothesis is rejected.**
+
+### Hypothesis 2 — REJECTED: "the 6-parameter affine fit overfits noise in only 5 fiducial points, so a simpler model (fewer free parameters) should generalize better to the ROI points"
+
+With only 5 fiducial point-pairs feeding a 6-parameter affine fit, only
+4 residual degrees of freedom remain -- in principle, enough
+flexibility to let the fit bend around noise in those 5 points rather
+than capturing real structure. If true, a model with FEWER free
+parameters (less able to overfit) should produce a SMALLER ROI
+registration residual than the full affine.
+
+Tested directly via `scripts/analyze_transform_parameter_sensitivity.py`,
+comparing 3 transform models of increasing flexibility -- rigid
+(rotation + translation only, 3 params, via the existing
+`fit_rigid_transform()`), similarity (+ uniform scale, 4 params, ad hoc
+via skimage's `SimilarityTransform`), and the current pipeline's full
+affine (+ independent x/y scale + shear, 6 params) -- on the
+slidepos2-only clean comparisons (slidepos3 is EXCLUDED from this
+specific test: it is the mirrored/inverted slide, and neither rigid
+nor similarity transforms can represent a reflection at all, so they
+fail catastrophically there -- producing meaningless thousands-of-µm
+residuals that reflect "this model type cannot handle a mirror," not
+anything about overfitting):
+
+| Transform model | Free parameters | n | Mean ROI residual (µm) | Range (µm) |
+|---|---|---|---|---|
+| rigid | 3 | 16 | 2.43 | 1.68-3.39 |
+| similarity | 4 | 16 | 2.39 | 1.61-3.40 |
+| affine | 6 | 16 | 2.19 | 1.46-3.18 |
+
+**Result: the full affine (most flexible, current pipeline choice)
+performs BEST, not worst** -- restricting to fewer parameters makes
+the ROI residual slightly WORSE, not better. Directly inspecting the
+fitted affine transform's own parameters (also printed by the script)
+confirms why: scale is (1.00015, 1.00005) and (1.00022, 1.00000) for
+the two slidepos2 files, rotation is about -0.04 degrees, and shear is
+-0.005 to -0.012 degrees -- tiny but genuinely non-identity values,
+consistent with a real (if small) physical calibration difference
+between the non-LMD instrument and the LMD-class reference, not noise.
+Restricting the model to rigid/similarity forces it to ignore that
+real signal, which is why those simpler models perform slightly worse.
+**This hypothesis is also rejected** -- the gap is not explained by
+the affine model overfitting 5 points, and using fewer parameters does
+not close it.
+
+### Honest conclusion: an expected, structural property of least-squares fitting, not a flaw
+
+Neither tested mechanism explains the gap. The best-supported
+remaining explanation is a basic property of least-squares fitting
+itself, true regardless of which transform model is used: fiducial
+full-fit RMS is measured ON the exact points used to CHOOSE the
+transform's parameters (in-sample) -- the fitting process is, by
+definition, choosing parameters that minimize that very residual,
+which makes it structurally optimistic. The ROI registration residual
+is measured on points that were NEVER part of the fit (genuinely
+out-of-sample), so it reflects the transform's real predictive
+accuracy, unshrunk by the fitting process. This gap is therefore an
+expected, structural feature of registering with only 5 fiducial
+points -- not a flaw specific to this pipeline's transform choice, and
+not fixable simply by changing how many parameters the transform has.
+
 ## Not yet done (separate follow-up task)
 
 Running the full `lmd-register` pipeline (not just `lmd-preview-qc`)

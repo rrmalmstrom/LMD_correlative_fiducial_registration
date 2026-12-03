@@ -56,6 +56,10 @@ QC_RUNS_ROOT = REPO_ROOT / "test_input_files" / "generated_qc_runs"
 PREVIEW_SUMMARY_CSV = QC_RUNS_ROOT / "preview_summary_matched-pattern-objective.csv"
 ROI_COMPARISON_CSV = QC_RUNS_ROOT / "roi_measuring_objective_comparison.csv"
 ROI_REGISTRATION_ACCURACY_CSV = QC_RUNS_ROOT / "roi_registration_accuracy.csv"
+ROI_RESIDUAL_VS_DISTANCE_CSV = QC_RUNS_ROOT / "roi_residual_vs_distance.csv"
+TRANSFORM_PARAMETER_SENSITIVITY_CSV = (
+    QC_RUNS_ROOT / "transform_parameter_sensitivity.csv"
+)
 PREVIEW_RUNS_DIR = QC_RUNS_ROOT / "preview" / "matched-pattern-objective"
 OUTPUT_MD = QC_RUNS_ROOT / "calibration_study_summary.md"
 OUTPUT_APPENDIX_PDF = QC_RUNS_ROOT / "calibration_study_best_worst_appendix.pdf"
@@ -89,6 +93,16 @@ def _load_roi_rows() -> list[dict]:
 
 def _load_roi_registration_accuracy_rows() -> list[dict]:
     with ROI_REGISTRATION_ACCURACY_CSV.open() as f:
+        return list(csv.DictReader(f))
+
+
+def _load_roi_residual_vs_distance_rows() -> list[dict]:
+    with ROI_RESIDUAL_VS_DISTANCE_CSV.open() as f:
+        return list(csv.DictReader(f))
+
+
+def _load_transform_parameter_sensitivity_rows() -> list[dict]:
+    with TRANSFORM_PARAMETER_SENSITIVITY_CSV.open() as f:
         return list(csv.DictReader(f))
 
 
@@ -342,19 +356,29 @@ def _build_roi_bias_vector_plot(roi_rows: list[dict]) -> None:
 
 
 def _build_roi_registration_accuracy_plot(roi_accuracy_rows: list[dict]) -> None:
-    """Strip/scatter plot of the Question 4 ROI registration residuals,
-    grouped by (sub-mark type, slide position), on a LOG-scale y-axis.
-    The square_LL/slidepos3 values (34-244 µm) are ~100x larger than
-    every other group (sub-5 µm); a linear axis would crush all the
-    "good" groups into an unreadable line at the bottom, so a log scale
-    is used to make both the clean groups AND the slidepos3 issue
-    visible on the same plot.
+    """Small-multiples grid of the Question 4 ROI registration residuals,
+    one SEPARATE subplot per (sub-mark type, slide position) group,
+    on a LOG-scale y-axis shared across all subplots.
+
+    Per direct user feedback ("the plots that show residuals broken up
+    by groups are difficult to interpret which data points belong to
+    which group -- the organization doesn't work well"), this replaces
+    the earlier single-axis dodged/jittered scatter (where all groups
+    shared one x-axis and could be hard to visually separate) with
+    one subplot PER group -- there is no ambiguity about which points
+    belong to which condition, since each condition gets its own
+    dedicated panel with its own title.
+
+    The square_LL/slidepos3 panel is drawn in red and visually separated
+    (own row) since its values (34-244 µm) are ~100x larger than every
+    other group (sub-5 µm) -- a log y-axis is shared across every
+    subplot so panels remain directly comparable.
     """
     def _group_key(r: dict) -> str:
         submark = "circle" if "circle_center" in r["roi_target"] else "square_LL"
-        return f"{submark}\n{r['slide_position']}"
+        return (submark, r["slide_position"])
 
-    by_group: dict[str, list[float]] = {}
+    by_group: dict[tuple[str, str], list[float]] = {}
     for r in roi_accuracy_rows:
         by_group.setdefault(_group_key(r), []).append(
             float(r["roi_registration_residual_um"])
@@ -362,44 +386,147 @@ def _build_roi_registration_accuracy_plot(roi_accuracy_rows: list[dict]) -> None
 
     # Stable, readable ordering: circle groups first (by slide position),
     # then square_LL groups (by slide position) -- puts the contaminated
-    # square_LL/slidepos3 group last, visually separated from the clean
-    # groups.
-    labels = sorted(by_group.keys(), key=lambda k: (not k.startswith("circle"), k))
+    # square_LL/slidepos3 panel last.
+    group_keys = sorted(by_group.keys(), key=lambda k: (k[0] != "circle", k))
 
-    fig, ax = plt.subplots(figsize=(max(8, 1.4 * len(labels)), 5.5))
+    n_groups = len(group_keys)
+    fig, axes = plt.subplots(1, n_groups, figsize=(2.6 * n_groups, 5), sharey=True)
+    if n_groups == 1:
+        axes = [axes]
+
     rng = np.random.default_rng(seed=0)
-    for i, label in enumerate(labels):
-        values = by_group[label]
-        jitter = rng.uniform(-0.12, 0.12, size=len(values))
-        color = "crimson" if label.startswith("square_LL\nslidepos3") else "steelblue"
+    all_values = [v for vals in by_group.values() for v in vals]
+    y_min, y_max = min(all_values) * 0.5, max(all_values) * 2
+
+    for ax, (submark, slidepos) in zip(axes, group_keys):
+        values = by_group[(submark, slidepos)]
+        is_contaminated = submark == "square_LL" and slidepos == "slidepos3"
+        color = "crimson" if is_contaminated else "steelblue"
+        jitter = rng.uniform(-0.08, 0.08, size=len(values))
         ax.scatter(
-            np.full(len(values), i) + jitter,
-            values,
-            s=40,
-            alpha=0.75,
-            color=color,
-            edgecolors="black",
-            linewidths=0.5,
-            zorder=3,
+            jitter, values, s=45, alpha=0.75, color=color,
+            edgecolors="black", linewidths=0.5, zorder=3,
         )
         mean_val = statistics.mean(values)
-        ax.hlines(mean_val, i - 0.2, i + 0.2, colors="black", linewidth=2, zorder=4)
+        ax.hlines(mean_val, -0.25, 0.25, colors="black", linewidth=2, zorder=4)
+        ax.set_yscale("log")
+        ax.set_ylim(y_min, y_max)
+        ax.set_xlim(-0.5, 0.5)
+        ax.set_xticks([])
+        title = f"{submark}\n{slidepos}" + (" (KNOWN ISSUE)" if is_contaminated else "")
+        ax.set_title(title, fontsize=10, color="crimson" if is_contaminated else "black")
+        ax.set_xlabel(f"n={len(values)}\nmean={mean_val:.2f} µm", fontsize=9)
+        ax.grid(True, axis="y", which="both", linewidth=0.3, alpha=0.5)
 
-    ax.set_yscale("log")
-    ax.set_xticks(range(len(labels)))
-    ax.set_xticklabels(labels)
-    ax.set_ylabel("ROI registration residual (µm, log scale)")
-    ax.set_xlabel("ROI sub-mark type, slide position")
-    ax.set_title(
-        "ROI registration accuracy: transformed ROI vs. ground-truth ROI\n"
-        "(each dot = one ROI target; black tick = group mean; log y-axis\n"
-        "since square_LL/slidepos3 is ~100x larger than every other group)"
+    axes[0].set_ylabel("ROI registration residual (µm, log scale)")
+    fig.suptitle(
+        "ROI registration accuracy by group (one panel per group)\n"
+        "each dot = one ROI target; black tick = group mean",
+        fontsize=12,
     )
-    ax.grid(True, axis="y", which="both", linewidth=0.3, alpha=0.5)
-    fig.tight_layout()
+    fig.tight_layout(rect=(0, 0, 1, 0.92))
 
     OUTPUT_ROI_REGISTRATION_ACCURACY_PLOT_PNG.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(OUTPUT_ROI_REGISTRATION_ACCURACY_PLOT_PNG, dpi=150, bbox_inches="tight")
+    plt.close(fig)
+
+
+OUTPUT_FIDUCIAL_VS_ROI_PLOT_PNG = (
+    QC_RUNS_ROOT / "calibration_study_fiducial_vs_roi_by_condition.png"
+)
+
+
+def _build_fiducial_vs_clean_roi_plot(
+    preview_rows: list[dict], roi_accuracy_rows: list[dict]
+) -> None:
+    """Small-multiples grid: one subplot PER (pattern, etching-objective)
+    condition, each showing that condition's fiducial full-fit residuals
+    side by side with its clean ROI registration residuals (square_LL
+    @ slidepos3 EXCLUDED -- known labeling-mismatch issue, not a
+    precision result). Linear scale throughout (both quantities are in
+    the same sub-5 µm range once the contaminated rows are excluded).
+
+    Per the same user feedback as the plot above, one subplot per
+    condition removes any ambiguity about which points belong to which
+    group -- each condition has 2 clearly-labeled columns (Fiducial,
+    ROI) within its own panel.
+    """
+    def _fiducial_by_condition() -> dict[tuple[str, str], list[float]]:
+        by_cond: dict[tuple[str, str], list[float]] = {}
+        for r in preview_rows:
+            key = (r["pattern"], r["objective"])
+            for k, v in r.items():
+                if k.startswith("residual_") and v not in ("", None):
+                    by_cond.setdefault(key, []).append(float(v))
+        return by_cond
+
+    def _clean_roi_by_condition() -> dict[tuple[str, str], list[float]]:
+        by_cond: dict[tuple[str, str], list[float]] = {}
+        for r in roi_accuracy_rows:
+            if "square_LL" in r["roi_target"] and r["slide_position"] == "slidepos3":
+                continue
+            key = (r["pattern"], r["objective"])
+            by_cond.setdefault(key, []).append(
+                float(r["roi_registration_residual_um"])
+            )
+        return by_cond
+
+    fiducial_by_cond = _fiducial_by_condition()
+    roi_by_cond = _clean_roi_by_condition()
+    all_conds = sorted(set(fiducial_by_cond) | set(roi_by_cond))
+
+    n_conds = len(all_conds)
+    fig, axes = plt.subplots(1, n_conds, figsize=(2.6 * n_conds, 5.5), sharey=True)
+    if n_conds == 1:
+        axes = [axes]
+
+    rng = np.random.default_rng(seed=0)
+    all_values = [v for vals in fiducial_by_cond.values() for v in vals] + [
+        v for vals in roi_by_cond.values() for v in vals
+    ]
+    y_max = max(all_values) * 1.15
+
+    for ax, (pattern, objective) in zip(axes, all_conds):
+        fid_vals = fiducial_by_cond.get((pattern, objective), [])
+        roi_vals = roi_by_cond.get((pattern, objective), [])
+
+        if fid_vals:
+            jitter = rng.uniform(-0.08, 0.08, size=len(fid_vals))
+            ax.scatter(
+                np.full(len(fid_vals), 0) + jitter, fid_vals, s=40, alpha=0.75,
+                color="steelblue", edgecolors="black", linewidths=0.5, zorder=3,
+            )
+            mean_fid = statistics.mean(fid_vals)
+            ax.hlines(mean_fid, -0.25, 0.25, colors="navy", linewidth=2, zorder=4)
+
+        if roi_vals:
+            jitter = rng.uniform(-0.08, 0.08, size=len(roi_vals))
+            ax.scatter(
+                np.full(len(roi_vals), 1) + jitter, roi_vals, s=40, alpha=0.75,
+                color="seagreen", edgecolors="black", linewidths=0.5, zorder=3,
+            )
+            mean_roi = statistics.mean(roi_vals)
+            ax.hlines(mean_roi, 0.75, 1.25, colors="darkgreen", linewidth=2, zorder=4)
+
+        ax.set_xticks([0, 1])
+        ax.set_xticklabels(["Fiducial", "ROI"], fontsize=9)
+        ax.set_xlim(-0.5, 1.5)
+        ax.set_ylim(0, y_max)
+        ax.set_title(
+            f"{_format_pattern(pattern)}\n{objective}", fontsize=10
+        )
+        ax.grid(True, axis="y", linewidth=0.3, alpha=0.5)
+
+    axes[0].set_ylabel("Residual (µm) — linear scale")
+    fig.suptitle(
+        "Fiducial vs. clean ROI registration residual, by condition\n"
+        "(square_LL @ slidepos3 excluded — known labeling-mismatch issue)",
+        fontsize=12,
+    )
+    fig.tight_layout(rect=(0, 0, 1, 0.92))
+
+    OUTPUT_FIDUCIAL_VS_ROI_PLOT_PNG.parent.mkdir(parents=True, exist_ok=True)
+    fig.savefig(OUTPUT_FIDUCIAL_VS_ROI_PLOT_PNG, dpi=150, bbox_inches="tight")
     plt.close(fig)
 
 
@@ -551,6 +678,83 @@ def _build_residual_strip_plot(rows: list[dict]) -> None:
     plt.close(fig)
 
 
+OUTPUT_RESIDUAL_VS_DISTANCE_PLOT_PNG = (
+    QC_RUNS_ROOT / "calibration_study_residual_vs_distance.png"
+)
+
+
+def _build_residual_vs_distance_plot(rows: list[dict]) -> None:
+    """Scatter plot testing whether ROI registration residual grows with
+    the ROI's distance from the fiducial constellation's centroid --
+    direct test of the "the affine transform extrapolates poorly outside
+    the region it was fit to" hypothesis for why ROI residuals are
+    somewhat higher than the SAME file's fiducial full-fit RMS (see the
+    generated README's "Why are ROI residuals higher than fiducial
+    residuals?" section for the full writeup). A roughly FLAT scatter
+    (no upward trend) REJECTS this hypothesis.
+    """
+    dists = [float(r["distance_from_fiducial_centroid_um"]) for r in rows]
+    residuals = [float(r["roi_registration_residual_um"]) for r in rows]
+
+    mean_r, mean_d = statistics.mean(residuals), statistics.mean(dists)
+    std_r = statistics.pstdev(residuals)
+    std_d = statistics.pstdev(dists)
+    cov = sum((r - mean_r) * (d - mean_d) for r, d in zip(residuals, dists)) / len(residuals)
+    corr = cov / (std_r * std_d) if std_r > 0 and std_d > 0 else float("nan")
+
+    fig, ax = plt.subplots(figsize=(7, 5.5))
+    ax.scatter(dists, residuals, s=45, alpha=0.75, color="seagreen", edgecolors="black", linewidths=0.5)
+    ax.set_xlabel("ROI target's distance from fiducial centroid (µm)")
+    ax.set_ylabel("ROI registration residual (µm)")
+    ax.set_title(
+        f"Does ROI residual grow with distance from the fiducial centroid?\n"
+        f"Pearson r = {corr:.3f} (approx. 0 = no trend; clean comparisons only, n={len(rows)})"
+    )
+    ax.grid(True, linewidth=0.3, alpha=0.5)
+    fig.tight_layout()
+
+    OUTPUT_RESIDUAL_VS_DISTANCE_PLOT_PNG.parent.mkdir(parents=True, exist_ok=True)
+    fig.savefig(OUTPUT_RESIDUAL_VS_DISTANCE_PLOT_PNG, dpi=150, bbox_inches="tight")
+    plt.close(fig)
+    return corr
+
+
+def _build_transform_parameter_sensitivity_table(rows: list[dict]) -> str:
+    """Table comparing ROI registration residual across 3 transform
+    models of increasing flexibility (rigid 3-param, similarity 4-param,
+    full affine 6-param -- the current pipeline's choice), restricted to
+    the slidepos2-only comparisons (slidepos3's mirrored geometry cannot
+    be represented by rigid/similarity transforms at all, so including
+    it would produce meaningless thousands-of-µm values for those two
+    models -- see the generated README for the full explanation).
+    """
+    clean = [
+        r
+        for r in rows
+        if r["slide_position"] == "slidepos2"
+        and not ("square_LL" in r["roi_target"] and r["slide_position"] == "slidepos3")
+    ]
+    by_model: dict[str, list[float]] = {}
+    n_params_by_model: dict[str, str] = {}
+    for r in clean:
+        by_model.setdefault(r["model"], []).append(float(r["residual_um"]))
+        n_params_by_model[r["model"]] = r["n_params"]
+
+    lines = [
+        "| Transform model | Free parameters | n | Mean ROI residual (µm) | Range (µm) |",
+        "|---|---|---|---|---|",
+    ]
+    for model in ("rigid", "similarity", "affine"):
+        vals = by_model.get(model, [])
+        if not vals:
+            continue
+        lines.append(
+            f"| {model} | {n_params_by_model[model]} | {len(vals)} | "
+            f"{statistics.mean(vals):.2f} | {min(vals):.2f}–{max(vals):.2f} |"
+        )
+    return "\n".join(lines)
+
+
 def _build_appendix_pdf(best_filename: str, worst_filename: str) -> None:
     """Merge the already-generated 3-page preview_plots.pdf for the
     best- and worst-performing real conditions into one 6-page combined
@@ -574,6 +778,8 @@ def main() -> None:
     rows = _load_preview_rows()
     roi_rows = _load_roi_rows()
     roi_accuracy_rows = _load_roi_registration_accuracy_rows()
+    residual_vs_distance_rows = _load_roi_residual_vs_distance_rows()
+    parameter_sensitivity_rows = _load_transform_parameter_sensitivity_rows()
 
     best = min(rows, key=lambda r: float(r["full_fit_rms"]))
     worst = max(rows, key=lambda r: float(r["full_fit_rms"]))
@@ -582,6 +788,8 @@ def main() -> None:
     _build_residual_strip_plot(rows)
     _build_roi_bias_vector_plot(roi_rows)
     _build_roi_registration_accuracy_plot(roi_accuracy_rows)
+    _build_fiducial_vs_clean_roi_plot(rows, roi_accuracy_rows)
+    distance_corr = _build_residual_vs_distance_plot(residual_vs_distance_rows)
 
     cross_mean = statistics.mean(
         float(r["full_fit_rms"]) for r in rows if r["pattern"] == "cross_center"
@@ -780,6 +988,80 @@ def main() -> None:
     sections.append("\n<details><summary>All individual ROI registration residuals</summary>\n\n")
     sections.append(_build_roi_registration_accuracy_table(roi_accuracy_rows))
     sections.append("\n\n</details>\n")
+
+    sections.append(
+        "\n## Question 5: why are clean ROI residuals higher than fiducial full-fit RMS?\n"
+    )
+    sections.append(
+        "Looking closely at the clean (non-contaminated) numbers above: "
+        "ROI registration residual is consistently somewhat HIGHER than "
+        "the SAME file's fiducial full-fit RMS (e.g. ~2 µm vs. ~0.5–1 µm "
+        "at the \"good\" 10X/40X conditions). Two concrete hypotheses for "
+        "why were tested DIRECTLY (not assumed):\n"
+    )
+    sections.append(
+        "\n### Split by pattern/etching-objective condition\n\n"
+        "Fiducial residuals (left column, each panel) vs. clean ROI "
+        "residuals (right column, each panel), one panel per "
+        "(pattern, etching objective) combination — this makes clear the "
+        "gap is a CONSISTENT, condition-independent effect, not specific "
+        "to one pattern or objective:\n\n"
+        f"![Fiducial vs. clean ROI residual, by condition]({OUTPUT_FIDUCIAL_VS_ROI_PLOT_PNG.name})\n"
+    )
+    sections.append(
+        "\n### Hypothesis 1 — REJECTED: \"the transform extrapolates "
+        "poorly outside the region it was fit to\"\n\n"
+        "If true, ROI residual should INCREASE with the ROI's distance "
+        "from the fiducial constellation's centroid. Tested directly "
+        "across all clean comparisons:\n\n"
+        f"![ROI residual vs. distance from fiducial centroid]({OUTPUT_RESIDUAL_VS_DISTANCE_PLOT_PNG.name})\n\n"
+        f"Pearson correlation = **{distance_corr:.3f}** — essentially "
+        "flat/zero. Residual does NOT grow with distance from the "
+        "fiducial centroid; this hypothesis is rejected by the data.\n"
+    )
+    sections.append(
+        "\n### Hypothesis 2 — REJECTED: \"the 6-parameter affine fit "
+        "overfits noise in the 5 fiducial points, making its own "
+        "residual artificially optimistic — a simpler model (fewer "
+        "parameters) should generalize better to the ROI points\"\n\n"
+        "Directly tested by fitting 3 transform models of increasing "
+        "flexibility (rigid: 3 params; similarity: 4 params; full "
+        "affine: 6 params, the current pipeline's choice) and comparing "
+        "the resulting ROI registration residual. Restricted to the "
+        "slidepos2-only comparisons, since slidepos3 is mirrored and "
+        "rigid/similarity transforms cannot represent a reflection at "
+        "all (producing meaningless thousands-of-µm residuals there, "
+        "not informative for this question):\n\n"
+    )
+    sections.append(_build_transform_parameter_sensitivity_table(parameter_sensitivity_rows))
+    sections.append(
+        "\n**The full affine (most flexible, current pipeline choice) "
+        "performs BEST, not worst** — restricting to fewer parameters "
+        "makes the ROI residual slightly WORSE. This rejects the "
+        "overfitting hypothesis: the fitted affine's small but genuinely "
+        "non-identity scale/shear values (confirmed directly from the "
+        "fitted transform parameters — see "
+        "`scripts/analyze_transform_parameter_sensitivity.py`) reflect "
+        "real, small calibration differences between instruments/"
+        "mountings, not noise that a simpler model would avoid "
+        "overfitting.\n"
+    )
+    sections.append(
+        "\n**Honest conclusion**: neither tested mechanism explains the "
+        "gap. The best-supported remaining explanation is a basic "
+        "property of least-squares fitting itself: fiducial full-fit RMS "
+        "is measured ON the exact points used to CHOOSE the transform's "
+        "parameters (in-sample), which is structurally optimistic by "
+        "construction — the fitting process is, by definition, choosing "
+        "parameters that minimize that very residual. The ROI residual "
+        "is measured on points that were NEVER part of the fit "
+        "(genuinely out-of-sample), so it reflects the transform's real "
+        "predictive accuracy, unshrunk by the fitting process. This gap "
+        "is therefore an expected, structural feature of any "
+        "least-squares registration approach with this few fiducials — "
+        "not a flaw specific to this pipeline's transform choice, and "
+        "not fixable by using fewer transform parameters.\n"
+    )
 
     sections.append(
         f"\n## Appendix B — Best/worst-case plots\n\n"
