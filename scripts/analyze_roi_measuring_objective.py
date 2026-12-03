@@ -133,16 +133,10 @@ def main() -> None:
             transformed_10x = apply_transform(transform_10x, targets_10x)
             transformed_63x = apply_transform(transform_63x, targets_63x)
 
-            by_norm_name_10x = {
-                _normalize_roi_name(p.name): p for p in transformed_10x
-            }
-            by_norm_name_63x = {
-                _normalize_roi_name(p.name): p for p in transformed_63x
-            }
+            by_norm_name_10x = {_normalize_roi_name(p.name): p for p in transformed_10x}
+            by_norm_name_63x = {_normalize_roi_name(p.name): p for p in transformed_63x}
 
-            shared_names = sorted(
-                set(by_norm_name_10x) & set(by_norm_name_63x)
-            )
+            shared_names = sorted(set(by_norm_name_10x) & set(by_norm_name_63x))
             for name in shared_names:
                 p10 = by_norm_name_10x[name]
                 p63 = by_norm_name_63x[name]
@@ -236,12 +230,14 @@ def main() -> None:
         "varies independently per ROI.)"
     )
 
-    print("\nSummary (mean +/- stdev across all ROI/sub-mark targets, per pattern+objective):")
+    print(
+        "\nSummary (mean +/- stdev across all ROI/sub-mark targets, per pattern+objective):"
+    )
     by_pattern_objective: dict[tuple[str, str], list[float]] = {}
     for row in rows:
-        by_pattern_objective.setdefault(
-            (row["pattern"], row["objective"]), []
-        ).append(row["distance_um"])
+        by_pattern_objective.setdefault((row["pattern"], row["objective"]), []).append(
+            row["distance_um"]
+        )
     for (pattern, objective), vals in sorted(by_pattern_objective.items()):
         mean = sum(vals) / len(vals)
         var = sum((v - mean) ** 2 for v in vals) / len(vals)

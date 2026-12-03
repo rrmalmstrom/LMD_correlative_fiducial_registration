@@ -52,8 +52,10 @@ OUTPUT_CSV = (
 )
 
 SOURCE_FILES = {
-    "slidepos1": SOURCE_DIR / "20261120_slidepos1_fiducial_coordinates_reexport261201.txt",
-    "slidepos2": SOURCE_DIR / "20261120_slidepos2_fiducial_coordinates_reexport_261201.txt",
+    "slidepos1": SOURCE_DIR
+    / "20261120_slidepos1_fiducial_coordinates_reexport261201.txt",
+    "slidepos2": SOURCE_DIR
+    / "20261120_slidepos2_fiducial_coordinates_reexport_261201.txt",
     "slidepos3": SOURCE_DIR
     / "20261120_slidepos3_inverted_rotated180_fiducial_coordinates_reexport_261201.txt",
 }
@@ -129,7 +131,8 @@ def main() -> None:
     OUTPUT_CSV.parent.mkdir(parents=True, exist_ok=True)
     with OUTPUT_CSV.open("w", newline="") as f:
         writer = csv.DictWriter(
-            f, fieldnames=["slide_position", "fiducial", "pattern", "pair", "distance_um"]
+            f,
+            fieldnames=["slide_position", "fiducial", "pattern", "pair", "distance_um"],
         )
         writer.writeheader()
         writer.writerows(rows)

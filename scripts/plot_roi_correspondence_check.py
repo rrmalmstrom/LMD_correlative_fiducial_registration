@@ -48,7 +48,8 @@ OUTPUT_PNG = (
 FILES = {
     "slidepos1 (ground truth)": GENERATED_DIR
     / "other_instrument_slidepos1_cross_center_40X_roi63x.txt",
-    "slidepos3 (test)": GENERATED_DIR / "other_instrument_slidepos3_cross_center_40X.txt",
+    "slidepos3 (test)": GENERATED_DIR
+    / "other_instrument_slidepos3_cross_center_40X.txt",
 }
 
 _ROI_NAME_RE = re.compile(r"^(?:R|ROI_)(\d+)_(square_LL|circle_center)$")
@@ -74,8 +75,12 @@ def main() -> None:
             ax.scatter(x, y, c="gray", marker="s", s=100, zorder=2)
             fid_num = _FID_NAME_RE.match(p.name).group(1)
             ax.annotate(
-                f"M{fid_num}", (x, y), textcoords="offset points", xytext=(6, 6),
-                fontsize=9, color="gray",
+                f"M{fid_num}",
+                (x, y),
+                textcoords="offset points",
+                xytext=(6, 6),
+                fontsize=9,
+                color="gray",
             )
 
         # Plot ROI sub-marks, grouped/colored by ROI number, connecting
@@ -95,14 +100,27 @@ def main() -> None:
                 ax.plot(xs, ys, color=color, linewidth=1, zorder=1, alpha=0.6)
             for submark, (x, y) in submarks.items():
                 marker = "o" if submark == "circle_center" else "^"
-                ax.scatter(x, y, c=color, marker=marker, s=90, zorder=3,
-                           edgecolors="black", linewidths=0.5)
+                ax.scatter(
+                    x,
+                    y,
+                    c=color,
+                    marker=marker,
+                    s=90,
+                    zorder=3,
+                    edgecolors="black",
+                    linewidths=0.5,
+                )
             # Label once, at the circle_center position if present, else
             # square_LL.
             label_xy = submarks.get("circle_center") or submarks.get("square_LL")
             ax.annotate(
-                f"ROI_{roi_num}", label_xy, textcoords="offset points",
-                xytext=(8, -4), fontsize=9, color=color, fontweight="bold",
+                f"ROI_{roi_num}",
+                label_xy,
+                textcoords="offset points",
+                xytext=(8, -4),
+                fontsize=9,
+                color=color,
+                fontweight="bold",
             )
 
         ax.set_title(label)

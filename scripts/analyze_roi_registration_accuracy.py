@@ -157,9 +157,14 @@ def main() -> None:
         test_fiducials, test_targets = split_fiducials_and_targets(test_points, n)
 
         resolved = resolve_fiducial_correspondence(
-            test_fiducials, ground_truth_fiducials, margin_fraction=0.5, prompt_fn=_auto_yes
+            test_fiducials,
+            ground_truth_fiducials,
+            margin_fraction=0.5,
+            prompt_fn=_auto_yes,
         )
-        transform = fit_affine_transform(resolved.resolved_candidates, ground_truth_fiducials)
+        transform = fit_affine_transform(
+            resolved.resolved_candidates, ground_truth_fiducials
+        )
         transformed_test_targets = apply_transform(transform, test_targets)
 
         ground_truth_by_name = {
@@ -222,14 +227,16 @@ def main() -> None:
     for test_file, vals in by_test_file.items():
         mean = statistics.mean(vals)
         stdev = statistics.pstdev(vals)
-        print(f"  {test_file:<60} n={len(vals):>2}  mean={mean:7.2f} um  stdev={stdev:6.2f} um")
+        print(
+            f"  {test_file:<60} n={len(vals):>2}  mean={mean:7.2f} um  stdev={stdev:6.2f} um"
+        )
 
     print("\nSummary (mean ROI registration residual, per pattern x objective):")
     by_pattern_objective: dict[tuple[str, str], list[float]] = {}
     for row in rows:
-        by_pattern_objective.setdefault(
-            (row["pattern"], row["objective"]), []
-        ).append(row["roi_registration_residual_um"])
+        by_pattern_objective.setdefault((row["pattern"], row["objective"]), []).append(
+            row["roi_registration_residual_um"]
+        )
     for (pattern, objective), vals in sorted(by_pattern_objective.items()):
         mean = statistics.mean(vals)
         print(f"  {pattern:<14} {objective:<6} n={len(vals):>3}  mean={mean:7.2f} um")

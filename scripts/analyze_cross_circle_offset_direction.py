@@ -60,7 +60,9 @@ def main() -> None:
     points = parse_palmrobo(SOURCE_FILE)
     by_name = {p.name.rstrip("."): (p.x, p.y) for p in points}
 
-    print(f"{'fiducial':<8} {'objective':<10} {'dx (um)':>10} {'dy (um)':>10} {'|d| (um)':>10}  direction")
+    print(
+        f"{'fiducial':<8} {'objective':<10} {'dx (um)':>10} {'dy (um)':>10} {'|d| (um)':>10}  direction"
+    )
     for marker in FIDUCIAL_NAMES:
         for objective in OBJECTIVES:
             cross_name = f"{marker}_cross_center_{objective}"

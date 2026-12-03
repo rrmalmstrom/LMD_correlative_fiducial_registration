@@ -72,8 +72,10 @@ _ROI_NAME_RE = re.compile(r"^(?:R|ROI_)(\d+)_(square_LL|circle_center)$")
 DELTA_MAGNITUDES = [0, 0.5, 1, 1.5, 2, 2.5, 3, 3.5, 4, 5, 6, 6.6, 7, 8]
 
 DIRECTIONS = {
-    "Northeast (matches observed slidepos2 direction)": np.array([1.0, 1.0]) / math.sqrt(2),
-    "Southwest (matches real 10x/63x offset direction)": np.array([-1.0, -0.47]) / math.hypot(1.0, 0.47),
+    "Northeast (matches observed slidepos2 direction)": np.array([1.0, 1.0])
+    / math.sqrt(2),
+    "Southwest (matches real 10x/63x offset direction)": np.array([-1.0, -0.47])
+    / math.hypot(1.0, 0.47),
     "East": np.array([1.0, 0.0]),
     "North": np.array([0.0, 1.0]),
 }
@@ -106,7 +108,9 @@ def main() -> None:
         test_fiducials, ground_truth_fiducials, margin_fraction=0.5, prompt_fn=_auto_yes
     )
     # Step 1: the REAL transform, fit from REAL fiducials (unmodified).
-    transform = fit_affine_transform(resolved.resolved_candidates, ground_truth_fiducials)
+    transform = fit_affine_transform(
+        resolved.resolved_candidates, ground_truth_fiducials
+    )
     M_inv = np.linalg.inv(transform.matrix)
 
     # REAL observed residual (for reference/comparison), using the
@@ -127,15 +131,21 @@ def main() -> None:
         real_dxs.append(tx - gx)
         real_dys.append(ty - gy)
     real_mean_dx, real_mean_dy = statistics.mean(real_dxs), statistics.mean(real_dys)
-    real_mean_dist = statistics.mean(math.hypot(dx, dy) for dx, dy in zip(real_dxs, real_dys))
+    real_mean_dist = statistics.mean(
+        math.hypot(dx, dy) for dx, dy in zip(real_dxs, real_dys)
+    )
 
-    print(f"REAL observed (no injection): mean (dx,dy) = ({real_mean_dx:.3f}, {real_mean_dy:.3f}) um, "
-          f"mean |residual| = {real_mean_dist:.3f} um\n")
+    print(
+        f"REAL observed (no injection): mean (dx,dy) = ({real_mean_dx:.3f}, {real_mean_dy:.3f}) um, "
+        f"mean |residual| = {real_mean_dist:.3f} um\n"
+    )
 
     # Step 2: construct "perfect" synthetic test ROI coordinates by
     # inverse-transforming the REAL ground-truth ROI coordinates
     # through M.
-    ground_truth_xy = {name: np.array(ground_truth_by_name[name]) for name in shared_names}
+    ground_truth_xy = {
+        name: np.array(ground_truth_by_name[name]) for name in shared_names
+    }
     perfect_test_xy = {}
     for name, gt_xy in ground_truth_xy.items():
         homo = np.array([gt_xy[0], gt_xy[1], 1.0])
@@ -146,10 +156,16 @@ def main() -> None:
     for name, perfect_xy in perfect_test_xy.items():
         homo = np.array([perfect_xy[0], perfect_xy[1], 1.0])
         predicted = (transform.matrix @ homo)[:2]
-        sanity_residuals.append(math.hypot(predicted[0] - ground_truth_xy[name][0],
-                                            predicted[1] - ground_truth_xy[name][1]))
-    print(f"Sanity check (perfect synthetic points, delta=0): max residual = "
-          f"{max(sanity_residuals):.6f} um (should be ~0)\n")
+        sanity_residuals.append(
+            math.hypot(
+                predicted[0] - ground_truth_xy[name][0],
+                predicted[1] - ground_truth_xy[name][1],
+            )
+        )
+    print(
+        f"Sanity check (perfect synthetic points, delta=0): max residual = "
+        f"{max(sanity_residuals):.6f} um (should be ~0)\n"
+    )
 
     # Step 3-5: inject deltas of varying magnitude across all candidate
     # directions; collect (magnitude, resulting residual) pairs per
@@ -157,7 +173,9 @@ def main() -> None:
     results: dict[str, list[tuple[float, float]]] = {}
     for dir_label, unit_vec in DIRECTIONS.items():
         print(f"=== Injected direction: {dir_label} ===")
-        print(f"{'|delta| (um)':>14} {'predicted mean (dx,dy)':>26} {'predicted mean |residual|':>26}")
+        print(
+            f"{'|delta| (um)':>14} {'predicted mean (dx,dy)':>26} {'predicted mean |residual|':>26}"
+        )
         points = []
         for delta_mag in DELTA_MAGNITUDES:
             delta = unit_vec * delta_mag
@@ -171,7 +189,9 @@ def main() -> None:
                 dys.append(predicted[1] - gt[1])
             mean_dx, mean_dy = statistics.mean(dxs), statistics.mean(dys)
             mean_dist = statistics.mean(math.hypot(dx, dy) for dx, dy in zip(dxs, dys))
-            print(f"{delta_mag:>14.2f} ({mean_dx:>9.3f},{mean_dy:>9.3f})        {mean_dist:>22.3f}")
+            print(
+                f"{delta_mag:>14.2f} ({mean_dx:>9.3f},{mean_dy:>9.3f})        {mean_dist:>22.3f}"
+            )
             points.append((delta_mag, mean_dist))
         results[dir_label] = points
         print()
@@ -192,7 +212,10 @@ def main() -> None:
         ax.plot(xs, ys, marker="o", label=dir_label, color=colors.get(dir_label))
 
     ax.axhline(
-        real_mean_dist, color="black", linestyle="--", linewidth=1.5,
+        real_mean_dist,
+        color="black",
+        linestyle="--",
+        linewidth=1.5,
         label=f"REAL observed residual ({real_mean_dist:.2f} µm)",
     )
     ax.set_xlabel("Injected synthetic shift magnitude |delta| (µm)")

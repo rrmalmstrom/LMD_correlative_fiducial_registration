@@ -126,10 +126,16 @@ def _build_pattern_vs_objective_table(rows: list[dict]) -> str:
         "| Slide position | Pattern | Objective | Full-fit RMS (µm) |",
         "|---|---|---|---|",
     ]
+
     # Sort for a stable, readable order: slide position, then pattern,
     # then objective.
     def _sort_key(r: dict) -> tuple:
-        return (r["slide_position"], r["pattern"], r["objective"], r["mislabel_variant"])
+        return (
+            r["slide_position"],
+            r["pattern"],
+            r["objective"],
+            r["mislabel_variant"],
+        )
 
     for r in sorted(rows, key=_sort_key):
         pattern = _format_pattern(r["pattern"])
@@ -189,12 +195,15 @@ def _build_pattern_summary_table(rows: list[dict]) -> str:
         "| Pattern | Objective | n | Slide position(s) | Mean full-fit RMS (µm) |",
         "|---|---|---|---|---|",
     ]
-    for pattern, objective, n, n_slidepos, slidepos_str, mean in _pattern_objective_stats(
-        rows
-    ):
-        lines.append(
-            f"| {pattern} | {objective} | {n} | {slidepos_str} | {mean:.2f} |"
-        )
+    for (
+        pattern,
+        objective,
+        n,
+        n_slidepos,
+        slidepos_str,
+        mean,
+    ) in _pattern_objective_stats(rows):
+        lines.append(f"| {pattern} | {objective} | {n} | {slidepos_str} | {mean:.2f} |")
     return "\n".join(lines)
 
 
@@ -271,7 +280,9 @@ def _build_roi_table(roi_rows: list[dict]) -> str:
     return "\n".join(lines) + summary
 
 
-OUTPUT_ROI_BIAS_VECTOR_PLOT_PNG = QC_RUNS_ROOT / "calibration_study_roi_bias_vectors.png"
+OUTPUT_ROI_BIAS_VECTOR_PLOT_PNG = (
+    QC_RUNS_ROOT / "calibration_study_roi_bias_vectors.png"
+)
 OUTPUT_ROI_REGISTRATION_ACCURACY_PLOT_PNG = (
     QC_RUNS_ROOT / "calibration_study_roi_registration_accuracy.png"
 )
@@ -321,12 +332,26 @@ def _build_roi_bias_vector_plot(roi_rows: list[dict]) -> None:
     square_dx = [dx for dx, c in zip(dxs, is_circle) if not c]
     square_dy = [dy for dy, c in zip(dys, is_circle) if not c]
     ax.scatter(
-        circle_dx, circle_dy, marker="o", s=70, color="steelblue",
-        edgecolors="black", linewidths=0.6, zorder=3, label="circle_center ROI targets",
+        circle_dx,
+        circle_dy,
+        marker="o",
+        s=70,
+        color="steelblue",
+        edgecolors="black",
+        linewidths=0.6,
+        zorder=3,
+        label="circle_center ROI targets",
     )
     ax.scatter(
-        square_dx, square_dy, marker="s", s=70, color="darkorange",
-        edgecolors="black", linewidths=0.6, zorder=3, label="square_LL ROI targets",
+        square_dx,
+        square_dy,
+        marker="s",
+        s=70,
+        color="darkorange",
+        edgecolors="black",
+        linewidths=0.6,
+        zorder=3,
+        label="square_LL ROI targets",
     )
 
     ax.annotate(
@@ -337,8 +362,14 @@ def _build_roi_bias_vector_plot(roi_rows: list[dict]) -> None:
         zorder=4,
     )
     ax.scatter(
-        [mean_dx], [mean_dy], marker="*", s=250, color="red",
-        edgecolors="black", linewidths=0.8, zorder=5,
+        [mean_dx],
+        [mean_dy],
+        marker="*",
+        s=250,
+        color="red",
+        edgecolors="black",
+        linewidths=0.8,
+        zorder=5,
         label=f"mean ({mean_dx:.1f}, {mean_dy:.1f}) µm",
     )
 
@@ -381,6 +412,7 @@ def _build_roi_registration_accuracy_plot(roi_accuracy_rows: list[dict]) -> None
     other group (sub-5 µm) -- a log y-axis is shared across every
     subplot so panels remain directly comparable.
     """
+
     def _group_key(r: dict) -> str:
         submark = "circle" if "circle_center" in r["roi_target"] else "square_LL"
         return (submark, r["slide_position"])
@@ -411,8 +443,14 @@ def _build_roi_registration_accuracy_plot(roi_accuracy_rows: list[dict]) -> None
         color = "crimson" if is_contaminated else "steelblue"
         jitter = rng.uniform(-0.08, 0.08, size=len(values))
         ax.scatter(
-            jitter, values, s=45, alpha=0.75, color=color,
-            edgecolors="black", linewidths=0.5, zorder=3,
+            jitter,
+            values,
+            s=45,
+            alpha=0.75,
+            color=color,
+            edgecolors="black",
+            linewidths=0.5,
+            zorder=3,
         )
         mean_val = statistics.mean(values)
         ax.hlines(mean_val, -0.25, 0.25, colors="black", linewidth=2, zorder=4)
@@ -421,7 +459,9 @@ def _build_roi_registration_accuracy_plot(roi_accuracy_rows: list[dict]) -> None
         ax.set_xlim(-0.5, 0.5)
         ax.set_xticks([])
         title = f"{submark}\n{slidepos}" + (" (KNOWN ISSUE)" if is_contaminated else "")
-        ax.set_title(title, fontsize=10, color="crimson" if is_contaminated else "black")
+        ax.set_title(
+            title, fontsize=10, color="crimson" if is_contaminated else "black"
+        )
         ax.set_xlabel(f"n={len(values)}\nmean={mean_val:.2f} µm", fontsize=9)
         ax.grid(True, axis="y", which="both", linewidth=0.3, alpha=0.5)
 
@@ -458,6 +498,7 @@ def _build_fiducial_vs_clean_roi_plot(
     group -- each condition has 2 clearly-labeled columns (Fiducial,
     ROI) within its own panel.
     """
+
     def _fiducial_by_condition() -> dict[tuple[str, str], list[float]]:
         by_cond: dict[tuple[str, str], list[float]] = {}
         for r in preview_rows:
@@ -473,9 +514,7 @@ def _build_fiducial_vs_clean_roi_plot(
             if "square_LL" in r["roi_target"] and r["slide_position"] == "slidepos3":
                 continue
             key = (r["pattern"], r["objective"])
-            by_cond.setdefault(key, []).append(
-                float(r["roi_registration_residual_um"])
-            )
+            by_cond.setdefault(key, []).append(float(r["roi_registration_residual_um"]))
         return by_cond
 
     fiducial_by_cond = _fiducial_by_condition()
@@ -500,8 +539,14 @@ def _build_fiducial_vs_clean_roi_plot(
         if fid_vals:
             jitter = rng.uniform(-0.08, 0.08, size=len(fid_vals))
             ax.scatter(
-                np.full(len(fid_vals), 0) + jitter, fid_vals, s=40, alpha=0.75,
-                color="steelblue", edgecolors="black", linewidths=0.5, zorder=3,
+                np.full(len(fid_vals), 0) + jitter,
+                fid_vals,
+                s=40,
+                alpha=0.75,
+                color="steelblue",
+                edgecolors="black",
+                linewidths=0.5,
+                zorder=3,
             )
             mean_fid = statistics.mean(fid_vals)
             ax.hlines(mean_fid, -0.25, 0.25, colors="navy", linewidth=2, zorder=4)
@@ -509,8 +554,14 @@ def _build_fiducial_vs_clean_roi_plot(
         if roi_vals:
             jitter = rng.uniform(-0.08, 0.08, size=len(roi_vals))
             ax.scatter(
-                np.full(len(roi_vals), 1) + jitter, roi_vals, s=40, alpha=0.75,
-                color="seagreen", edgecolors="black", linewidths=0.5, zorder=3,
+                np.full(len(roi_vals), 1) + jitter,
+                roi_vals,
+                s=40,
+                alpha=0.75,
+                color="seagreen",
+                edgecolors="black",
+                linewidths=0.5,
+                zorder=3,
             )
             mean_roi = statistics.mean(roi_vals)
             ax.hlines(mean_roi, 0.75, 1.25, colors="darkgreen", linewidth=2, zorder=4)
@@ -519,9 +570,7 @@ def _build_fiducial_vs_clean_roi_plot(
         ax.set_xticklabels(["Fiducial", "ROI"], fontsize=9)
         ax.set_xlim(-0.5, 1.5)
         ax.set_ylim(0, y_max)
-        ax.set_title(
-            f"{_format_pattern(pattern)}\n{objective}", fontsize=10
-        )
+        ax.set_title(f"{_format_pattern(pattern)}\n{objective}", fontsize=10)
         ax.grid(True, axis="y", linewidth=0.3, alpha=0.5)
 
     axes[0].set_ylabel("Residual (µm) — linear scale")
@@ -573,9 +622,7 @@ def _build_roi_registration_accuracy_summary(rows: list[dict]) -> str:
     ]
 
     circle_vals = [float(r["roi_registration_residual_um"]) for r in circle_rows]
-    square_clean_vals = [
-        float(r["roi_registration_residual_um"]) for r in square_clean
-    ]
+    square_clean_vals = [float(r["roi_registration_residual_um"]) for r in square_clean]
     square_sp3_vals = [
         float(r["roi_registration_residual_um"]) for r in square_slidepos3
     ]
@@ -665,9 +712,7 @@ def _build_residual_strip_plot(rows: list[dict]) -> None:
             zorder=3,
         )
         mean_val = statistics.mean(values)
-        ax.hlines(
-            mean_val, i - 0.2, i + 0.2, colors="red", linewidth=2, zorder=4
-        )
+        ax.hlines(mean_val, i - 0.2, i + 0.2, colors="red", linewidth=2, zorder=4)
 
     ax.set_xticks(range(len(labels)))
     ax.set_xticklabels(labels)
@@ -706,11 +751,21 @@ def _build_residual_vs_distance_plot(rows: list[dict]) -> None:
     mean_r, mean_d = statistics.mean(residuals), statistics.mean(dists)
     std_r = statistics.pstdev(residuals)
     std_d = statistics.pstdev(dists)
-    cov = sum((r - mean_r) * (d - mean_d) for r, d in zip(residuals, dists)) / len(residuals)
+    cov = sum((r - mean_r) * (d - mean_d) for r, d in zip(residuals, dists)) / len(
+        residuals
+    )
     corr = cov / (std_r * std_d) if std_r > 0 and std_d > 0 else float("nan")
 
     fig, ax = plt.subplots(figsize=(7, 5.5))
-    ax.scatter(dists, residuals, s=45, alpha=0.75, color="seagreen", edgecolors="black", linewidths=0.5)
+    ax.scatter(
+        dists,
+        residuals,
+        s=45,
+        alpha=0.75,
+        color="seagreen",
+        edgecolors="black",
+        linewidths=0.5,
+    )
     ax.set_xlabel("ROI target's distance from fiducial centroid (µm)")
     ax.set_ylabel("ROI registration residual (µm)")
     ax.set_title(
@@ -832,7 +887,7 @@ def main() -> None:
     sections.append(
         "- **63X-etched fiducials showed the highest residuals of the "
         "three objectives tested — but this is CONFOUNDED with slide "
-        "position and should NOT yet be read as \"63X is a worse "
+        'position and should NOT yet be read as "63X is a worse '
         "objective.\"** All of this dataset's 63X (and 10X) fiducial data "
         "comes from slide position 3 ONLY — slide position 2 has no 10X or "
         "63X fiducial data at all (only 40X). This means we cannot "
@@ -862,11 +917,13 @@ def main() -> None:
         "hold up on repeat, it would be a predictable, systematic bias "
         "correctable with a fixed offset, rather than unavoidable noise.\n"
     )
-    sections.append("\n## Question 1 & 2: Pattern (cross vs. circle) and etching-objective (10X/40X/63X) comparison\n")
+    sections.append(
+        "\n## Question 1 & 2: Pattern (cross vs. circle) and etching-objective (10X/40X/63X) comparison\n"
+    )
     sections.append(
         "Mean full-fit RMS residual, per pattern and etching objective "
         "(averaged across whichever slide positions have data for that "
-        "combination). The \"Slide position(s)\" column shows exactly "
+        'combination). The "Slide position(s)" column shows exactly '
         "which slide position(s) back each row -- note 10X and 63X are "
         "each backed by slidepos3 ONLY, while 40X is the only row backed "
         "by two independent slide positions (see the confound note below "
@@ -883,7 +940,7 @@ def main() -> None:
         "residual is CONFOUNDED with slide position 3 potentially being a "
         "harder case to register in general (it is the "
         "mirrored/rotated mounting) -- we cannot currently separate "
-        "\"63X is a worse objective\" from \"slide position 3 is harder\" "
+        '"63X is a worse objective" from "slide position 3 is harder" '
         "with this dataset. Only 40X spans two independent slide "
         "positions (slidepos2 AND slidepos3) and performs consistently "
         "well across both.\n"
@@ -948,11 +1005,11 @@ def main() -> None:
         "methodologically correct and consistent with the rest of this "
         "pipeline, but is not doing meaningful work to produce this "
         "particular number. See the generated README's "
-        "\"Follow-up verification\" note for the full explanation.\n"
+        '"Follow-up verification" note for the full explanation.\n'
     )
 
     sections.append(
-        "\n## Question 4: ROI registration accuracy — the real \"how close will the LMD actually land\" metric\n"
+        '\n## Question 4: ROI registration accuracy — the real "how close will the LMD actually land" metric\n'
     )
     sections.append(
         "The most operationally important number this study can produce, "
@@ -984,15 +1041,17 @@ def main() -> None:
         "distance-matrix check to NOT be a ROI-renumbering mixup, and "
         "confirmed via a hand-worked geometric test to be consistent "
         "with slide position 3's mirror+180°-rotation causing an "
-        "orientation-dependent \"lower-left\" corner label to no longer "
+        'orientation-dependent "lower-left" corner label to no longer '
         "refer to the same physical corner. See "
         "`test_input_files/generated/README.md`'s \"ROI registration "
-        "accuracy\" section for the full investigation. **This is a real "
+        'accuracy" section for the full investigation. **This is a real '
         "data-quality issue in the slidepos3 source file, not a "
         "limitation of the registration pipeline or this analysis "
         "script.**\n"
     )
-    sections.append("\n<details><summary>All individual ROI registration residuals</summary>\n\n")
+    sections.append(
+        "\n<details><summary>All individual ROI registration residuals</summary>\n\n"
+    )
     sections.append(_build_roi_registration_accuracy_table(roi_accuracy_rows))
     sections.append("\n\n</details>\n")
 
@@ -1003,7 +1062,7 @@ def main() -> None:
         "Looking closely at the clean (non-contaminated) numbers above: "
         "ROI registration residual is consistently somewhat HIGHER than "
         "the SAME file's fiducial full-fit RMS (e.g. ~2 µm vs. ~0.5–1 µm "
-        "at the \"good\" 10X/40X conditions). Two concrete hypotheses for "
+        'at the "good" 10X/40X conditions). Two concrete hypotheses for '
         "why were tested DIRECTLY (not assumed):\n"
     )
     sections.append(
@@ -1016,8 +1075,8 @@ def main() -> None:
         f"![Fiducial vs. clean ROI residual, by condition]({OUTPUT_FIDUCIAL_VS_ROI_PLOT_PNG.name})\n"
     )
     sections.append(
-        "\n### Hypothesis 1 — REJECTED: \"the transform extrapolates "
-        "poorly outside the region it was fit to\"\n\n"
+        '\n### Hypothesis 1 — REJECTED: "the transform extrapolates '
+        'poorly outside the region it was fit to"\n\n'
         "If true, ROI residual should INCREASE with the ROI's distance "
         "from the fiducial constellation's centroid. Tested directly "
         "across all clean comparisons:\n\n"
@@ -1027,10 +1086,10 @@ def main() -> None:
         "fiducial centroid; this hypothesis is rejected by the data.\n"
     )
     sections.append(
-        "\n### Hypothesis 2 — REJECTED: \"the 6-parameter affine fit "
+        '\n### Hypothesis 2 — REJECTED: "the 6-parameter affine fit '
         "overfits noise in the 5 fiducial points, making its own "
         "residual artificially optimistic — a simpler model (fewer "
-        "parameters) should generalize better to the ROI points\"\n\n"
+        'parameters) should generalize better to the ROI points"\n\n'
         "Directly tested by fitting 3 transform models of increasing "
         "flexibility (rigid: 3 params; similarity: 4 params; full "
         "affine: 6 params, the current pipeline's choice) and comparing "
@@ -1040,7 +1099,9 @@ def main() -> None:
         "all (producing meaningless thousands-of-µm residuals there, "
         "not informative for this question):\n\n"
     )
-    sections.append(_build_transform_parameter_sensitivity_table(parameter_sensitivity_rows))
+    sections.append(
+        _build_transform_parameter_sensitivity_table(parameter_sensitivity_rows)
+    )
     sections.append(
         "\n**The full affine (most flexible, current pipeline choice) "
         "performs BEST, not worst** — restricting to fewer parameters "
@@ -1065,7 +1126,7 @@ def main() -> None:
         "**Real per-point directional evidence**: every individual ROI "
         "target's residual vector at slidepos2 (16 of 16, both test "
         "files) has dx > 0 AND dy > 0 — a uniform, one-directional "
-        "\"Northeast\" shift. The SAME files' individual FIDUCIAL "
+        '"Northeast" shift. The SAME files\' individual FIDUCIAL '
         "residual vectors alternate in sign across the 5 points "
         "(ordinary least-squares scatter, not a one-directional push) "
         "— see `scripts/analyze_fiducial_residual_direction.py` and "

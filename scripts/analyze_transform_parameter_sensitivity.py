@@ -189,7 +189,10 @@ def main() -> None:
         test_fiducials, test_targets = split_fiducials_and_targets(test_points, n)
 
         resolved = resolve_fiducial_correspondence(
-            test_fiducials, ground_truth_fiducials, margin_fraction=0.5, prompt_fn=_auto_yes
+            test_fiducials,
+            ground_truth_fiducials,
+            margin_fraction=0.5,
+            prompt_fn=_auto_yes,
         )
         resolved_fiducials = resolved.resolved_candidates
 
@@ -228,7 +231,9 @@ def main() -> None:
 
         # Similarity transform (ad hoc, 4 params) -- separate code path
         # since it's not one of core.py's existing fit functions.
-        sim_transform = _fit_similarity_transform(resolved_fiducials, ground_truth_fiducials)
+        sim_transform = _fit_similarity_transform(
+            resolved_fiducials, ground_truth_fiducials
+        )
         sim_transformed = _apply_skimage_transform(sim_transform, test_targets)
         sim_by_name = {_normalize_roi_name(p.name): (p.x, p.y) for p in sim_transformed}
         for name in sorted(set(ground_truth_by_name) & set(sim_by_name)):

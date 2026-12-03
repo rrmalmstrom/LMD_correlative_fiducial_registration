@@ -139,9 +139,14 @@ def main() -> None:
         test_fiducials, test_targets = split_fiducials_and_targets(test_points, n)
 
         resolved = resolve_fiducial_correspondence(
-            test_fiducials, ground_truth_fiducials, margin_fraction=0.5, prompt_fn=_auto_yes
+            test_fiducials,
+            ground_truth_fiducials,
+            margin_fraction=0.5,
+            prompt_fn=_auto_yes,
         )
-        transform = fit_affine_transform(resolved.resolved_candidates, ground_truth_fiducials)
+        transform = fit_affine_transform(
+            resolved.resolved_candidates, ground_truth_fiducials
+        )
         transformed_test_targets = apply_transform(transform, test_targets)
 
         ground_truth_by_name = {
@@ -207,7 +212,9 @@ def main() -> None:
     mean_distance = statistics.mean(r["distance_um"] for r in rows)
 
     print(f"ALL clean comparisons (n={len(rows)}):")
-    print(f"  Mean (dx, dy) = ({mean_dx:.3f}, {mean_dy:.3f}) um  |mean vector| = {mean_magnitude:.3f} um")
+    print(
+        f"  Mean (dx, dy) = ({mean_dx:.3f}, {mean_dy:.3f}) um  |mean vector| = {mean_magnitude:.3f} um"
+    )
     print(f"  Stdev (dx, dy) = ({std_dx:.3f}, {std_dy:.3f}) um")
     print(f"  Mean |residual| (per-point distance) = {mean_distance:.3f} um")
     print(
@@ -218,7 +225,9 @@ def main() -> None:
         "not a consistent directional bias)"
     )
 
-    print("\nBroken down by slide position (slidepos2 has no mirroring; slidepos3 does):")
+    print(
+        "\nBroken down by slide position (slidepos2 has no mirroring; slidepos3 does):"
+    )
     by_slidepos: dict[str, list[dict]] = {}
     for r in rows:
         by_slidepos.setdefault(r["slide_position"], []).append(r)

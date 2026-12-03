@@ -156,9 +156,7 @@ def _fix_slidepos2_roi_mislabel(rows: list[Row]) -> list[Row]:
             and not seen_square_ll_176_candidate
         ):
             seen_square_ll_176_candidate = True
-            fixed.append(
-                Row(row.point._replace(name="ROI_0_square_LL"), row.metadata)
-            )
+            fixed.append(Row(row.point._replace(name="ROI_0_square_LL"), row.metadata))
         else:
             fixed.append(row)
     return fixed
@@ -177,7 +175,9 @@ def _fix_slidepos3_typo(rows: list[Row]) -> list[Row]:
     fixed: list[Row] = []
     for row in rows:
         if row.point.name == "M4_cross_center_63X.":
-            fixed.append(Row(row.point._replace(name="M4_cross_center_63X"), row.metadata))
+            fixed.append(
+                Row(row.point._replace(name="M4_cross_center_63X"), row.metadata)
+            )
         else:
             fixed.append(row)
     return fixed
@@ -273,10 +273,7 @@ def generate_lmd_fiducial_reference_files() -> list[Path]:
                     "10X/40X/63X coverage for both patterns. Investigate "
                     "before proceeding."
                 )
-            out_path = (
-                OUTPUT_DIR
-                / f"lmd_fiducials_slidepos1_{pattern}_{objective}.txt"
-            )
+            out_path = OUTPUT_DIR / f"lmd_fiducials_slidepos1_{pattern}_{objective}.txt"
             _write_rows(selected, out_path)
             written.append(out_path)
 
@@ -372,9 +369,7 @@ def generate_slidepos2_other_instrument_files() -> list[Path]:
                 "coverage for both patterns."
             )
         out_path = OUTPUT_DIR / f"other_instrument_slidepos2_{pattern}_{objective}.txt"
-        written.append(
-            _build_other_instrument_file(fiducial_rows, roi_rows, out_path)
-        )
+        written.append(_build_other_instrument_file(fiducial_rows, roi_rows, out_path))
 
     return written
 
@@ -413,9 +408,7 @@ def generate_slidepos3_other_instrument_files() -> list[Path]:
         out_path = (
             OUTPUT_DIR / f"other_instrument_slidepos3_cross_center_{objective}.txt"
         )
-        written.append(
-            _build_other_instrument_file(fiducial_rows, roi_rows, out_path)
-        )
+        written.append(_build_other_instrument_file(fiducial_rows, roi_rows, out_path))
 
     # Clean circle_center combinations (10X, 40X present).
     for objective in ["10X", "40X"]:
@@ -430,9 +423,7 @@ def generate_slidepos3_other_instrument_files() -> list[Path]:
         out_path = (
             OUTPUT_DIR / f"other_instrument_slidepos3_circle_center_{objective}.txt"
         )
-        written.append(
-            _build_other_instrument_file(fiducial_rows, roi_rows, out_path)
-        )
+        written.append(_build_other_instrument_file(fiducial_rows, roi_rows, out_path))
 
     # circle_center at 63X: two mislabeled-row variants (see module
     # docstring). Each variant relabels ONE of the two duplicate
@@ -440,9 +431,7 @@ def generate_slidepos3_other_instrument_files() -> list[Path]:
     # and drops the other.
     for variant_label, source_no in [("variantA", 101), ("variantB", 102)]:
         relabeled_rows = _relabel_m3_circle_63x(slidepos3_rows, source_no)
-        fiducial_rows = _select_fiducial_pattern(
-            relabeled_rows, "circle_center", "63X"
-        )
+        fiducial_rows = _select_fiducial_pattern(relabeled_rows, "circle_center", "63X")
         if len(fiducial_rows) != 5:
             raise RuntimeError(
                 f"Expected 5 fiducials for slidepos3 pattern=circle_center "
@@ -453,9 +442,7 @@ def generate_slidepos3_other_instrument_files() -> list[Path]:
             OUTPUT_DIR
             / f"other_instrument_slidepos3_circle_center_63X_{variant_label}.txt"
         )
-        written.append(
-            _build_other_instrument_file(fiducial_rows, roi_rows, out_path)
-        )
+        written.append(_build_other_instrument_file(fiducial_rows, roi_rows, out_path))
 
     return written
 

@@ -53,15 +53,42 @@ OUTPUT_CSV = (
 # Non-trivial (test file, reference file) pairs -- matched-pattern-
 # objective, same convention as scripts/run_preview_qc_batch.py.
 COMPARISON_PAIRS = [
-    ("other_instrument_slidepos2_cross_center_40X.txt", "lmd_fiducials_slidepos1_cross_center_40X.txt"),
-    ("other_instrument_slidepos2_circle_center_40X.txt", "lmd_fiducials_slidepos1_circle_center_40X.txt"),
-    ("other_instrument_slidepos3_cross_center_10X.txt", "lmd_fiducials_slidepos1_cross_center_10X.txt"),
-    ("other_instrument_slidepos3_cross_center_40X.txt", "lmd_fiducials_slidepos1_cross_center_40X.txt"),
-    ("other_instrument_slidepos3_cross_center_63X.txt", "lmd_fiducials_slidepos1_cross_center_63X.txt"),
-    ("other_instrument_slidepos3_circle_center_10X.txt", "lmd_fiducials_slidepos1_circle_center_10X.txt"),
-    ("other_instrument_slidepos3_circle_center_40X.txt", "lmd_fiducials_slidepos1_circle_center_40X.txt"),
-    ("other_instrument_slidepos3_circle_center_63X_variantA.txt", "lmd_fiducials_slidepos1_circle_center_63X.txt"),
-    ("other_instrument_slidepos3_circle_center_63X_variantB.txt", "lmd_fiducials_slidepos1_circle_center_63X.txt"),
+    (
+        "other_instrument_slidepos2_cross_center_40X.txt",
+        "lmd_fiducials_slidepos1_cross_center_40X.txt",
+    ),
+    (
+        "other_instrument_slidepos2_circle_center_40X.txt",
+        "lmd_fiducials_slidepos1_circle_center_40X.txt",
+    ),
+    (
+        "other_instrument_slidepos3_cross_center_10X.txt",
+        "lmd_fiducials_slidepos1_cross_center_10X.txt",
+    ),
+    (
+        "other_instrument_slidepos3_cross_center_40X.txt",
+        "lmd_fiducials_slidepos1_cross_center_40X.txt",
+    ),
+    (
+        "other_instrument_slidepos3_cross_center_63X.txt",
+        "lmd_fiducials_slidepos1_cross_center_63X.txt",
+    ),
+    (
+        "other_instrument_slidepos3_circle_center_10X.txt",
+        "lmd_fiducials_slidepos1_circle_center_10X.txt",
+    ),
+    (
+        "other_instrument_slidepos3_circle_center_40X.txt",
+        "lmd_fiducials_slidepos1_circle_center_40X.txt",
+    ),
+    (
+        "other_instrument_slidepos3_circle_center_63X_variantA.txt",
+        "lmd_fiducials_slidepos1_circle_center_63X.txt",
+    ),
+    (
+        "other_instrument_slidepos3_circle_center_63X_variantB.txt",
+        "lmd_fiducials_slidepos1_circle_center_63X.txt",
+    ),
 ]
 
 _ROI_NAME_RE = re.compile(r"^(?:R|ROI_)(\d+)_(square_LL|circle_center)$")
@@ -97,9 +124,14 @@ def main() -> None:
         reference_fiducials = reference_points[:n]
 
         resolved = resolve_fiducial_correspondence(
-            test_fiducials, reference_fiducials, margin_fraction=0.5, prompt_fn=_auto_yes
+            test_fiducials,
+            reference_fiducials,
+            margin_fraction=0.5,
+            prompt_fn=_auto_yes,
         )
-        transform = fit_affine_transform(resolved.resolved_candidates, reference_fiducials)
+        transform = fit_affine_transform(
+            resolved.resolved_candidates, reference_fiducials
+        )
 
         src_xy = _points_to_xy(resolved.resolved_candidates)
         dst_xy = _points_to_xy(reference_fiducials)
@@ -146,7 +178,9 @@ def main() -> None:
 
     print(f"Wrote {len(rows)} rows to {OUTPUT_CSV}\n")
 
-    print(f"{'test_file':<60} {'n':>3} {'mean(dx,dy)':>20} {'|mean vec|':>11} {'mean|resid|':>12}")
+    print(
+        f"{'test_file':<60} {'n':>3} {'mean(dx,dy)':>20} {'|mean vec|':>11} {'mean|resid|':>12}"
+    )
     by_file: dict[str, list[dict]] = {}
     for r in rows:
         by_file.setdefault(r["test_file"], []).append(r)

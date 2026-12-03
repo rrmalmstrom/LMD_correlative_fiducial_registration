@@ -196,7 +196,9 @@ def _labels_from_filename(path: Path) -> dict:
 def _discover_other_instrument_files() -> list[Path]:
     files = sorted(GENERATED_DIR.glob("other_instrument_*.txt"))
     if not files:
-        raise RuntimeError(f"No other_instrument_*.txt files found under {GENERATED_DIR}")
+        raise RuntimeError(
+            f"No other_instrument_*.txt files found under {GENERATED_DIR}"
+        )
     return files
 
 
@@ -238,7 +240,9 @@ def _reference_path_for(instrument_path: Path, reference_mode: str) -> Path:
     raise ValueError(f"Unknown reference_mode: {reference_mode!r}")
 
 
-def _run_one_file(instrument_path: Path, output_root: Path, reference_mode: str) -> dict:
+def _run_one_file(
+    instrument_path: Path, output_root: Path, reference_mode: str
+) -> dict:
     """Run both the official `run_preview_qc` entry point (for its real
     Markdown report + PDF side effects) AND the same underlying core
     computations directly (to capture structured numbers not exposed by
@@ -303,9 +307,7 @@ def _run_one_file(instrument_path: Path, output_root: Path, reference_mode: str)
         intended_fiducials = parse_palmrobo(reference_path)
         n = len(intended_fiducials)
         instrument_points = parse_palmrobo(instrument_path)
-        fiducial_candidates, targets = split_fiducials_and_targets(
-            instrument_points, n
-        )
+        fiducial_candidates, targets = split_fiducials_and_targets(instrument_points, n)
         resolved = resolve_fiducial_correspondence(
             fiducial_candidates,
             intended_fiducials,
@@ -318,9 +320,7 @@ def _run_one_file(instrument_path: Path, output_root: Path, reference_mode: str)
         per_point_residuals, rms = compute_residuals(
             transform, resolved.resolved_candidates, intended_fiducials
         )
-        loo_result = leave_one_out_cv(
-            resolved.resolved_candidates, intended_fiducials
-        )
+        loo_result = leave_one_out_cv(resolved.resolved_candidates, intended_fiducials)
 
         elapsed = time.monotonic() - start
 

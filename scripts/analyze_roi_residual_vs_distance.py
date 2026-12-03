@@ -137,9 +137,14 @@ def main() -> None:
         test_fiducials, test_targets = split_fiducials_and_targets(test_points, n)
 
         resolved = resolve_fiducial_correspondence(
-            test_fiducials, ground_truth_fiducials, margin_fraction=0.5, prompt_fn=_auto_yes
+            test_fiducials,
+            ground_truth_fiducials,
+            margin_fraction=0.5,
+            prompt_fn=_auto_yes,
         )
-        transform = fit_affine_transform(resolved.resolved_candidates, ground_truth_fiducials)
+        transform = fit_affine_transform(
+            resolved.resolved_candidates, ground_truth_fiducials
+        )
         transformed_test_targets = apply_transform(transform, test_targets)
 
         cx = statistics.mean(p.x for p in ground_truth_fiducials)
@@ -202,11 +207,15 @@ def main() -> None:
     mean_r, mean_d = statistics.mean(residuals), statistics.mean(dists)
     std_r = statistics.pstdev(residuals)
     std_d = statistics.pstdev(dists)
-    cov = sum((r - mean_r) * (d - mean_d) for r, d in zip(residuals, dists)) / len(residuals)
+    cov = sum((r - mean_r) * (d - mean_d) for r, d in zip(residuals, dists)) / len(
+        residuals
+    )
     corr = cov / (std_r * std_d) if std_r > 0 and std_d > 0 else float("nan")
 
     print(f"Wrote {len(rows)} rows to {OUTPUT_CSV}")
-    print(f"\nn={len(rows)}  Pearson correlation(residual, dist_from_centroid) = {corr:.3f}")
+    print(
+        f"\nn={len(rows)}  Pearson correlation(residual, dist_from_centroid) = {corr:.3f}"
+    )
     print(
         "(approximately 0 means residual does NOT grow with distance from "
         "the fiducial centroid -- rejects the 'poor extrapolation with "

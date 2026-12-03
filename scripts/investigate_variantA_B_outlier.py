@@ -33,8 +33,10 @@ GENERATED_DIR = REPO_ROOT / "test_input_files" / "generated"
 REFERENCE_PATH = GENERATED_DIR / "lmd_fiducials_slidepos1_circle_center_63X.txt"
 
 FILES = {
-    "variantA": GENERATED_DIR / "other_instrument_slidepos3_circle_center_63X_variantA.txt",
-    "variantB": GENERATED_DIR / "other_instrument_slidepos3_circle_center_63X_variantB.txt",
+    "variantA": GENERATED_DIR
+    / "other_instrument_slidepos3_circle_center_63X_variantA.txt",
+    "variantB": GENERATED_DIR
+    / "other_instrument_slidepos3_circle_center_63X_variantB.txt",
 }
 
 
@@ -61,9 +63,15 @@ def main() -> None:
         loo = leave_one_out_cv(resolved.resolved_candidates, reference)
         print(f"  LOO-CV per-point errors:")
         for name, err in sorted(loo.per_point_errors.items(), key=lambda kv: -kv[1]):
-            marker = "  <-- largest" if name == max(loo.per_point_errors, key=loo.per_point_errors.get) else ""
+            marker = (
+                "  <-- largest"
+                if name == max(loo.per_point_errors, key=loo.per_point_errors.get)
+                else ""
+            )
             print(f"    {name}: {err:.3f} um{marker}")
-        print(f"  LOO-CV center-point: {loo.center_point_name} ({loo.center_point_error:.3f} um)")
+        print(
+            f"  LOO-CV center-point: {loo.center_point_name} ({loo.center_point_error:.3f} um)"
+        )
         print()
 
 
