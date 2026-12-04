@@ -3768,3 +3768,63 @@ of the above. NEXT: Phase 2, starting with item 2.1 (YAML config module))
   real Objective text are untouched). Deliberately NOT guarded: an explicit
   wide `encoding` such as utf-16 (a caller's choice; the check is on the
   text, which is ASCII).
+- **2026-12-04 -- DESIGN ONLY (no code): how the tool identifies which instrument
+  rows are fiducials; replaces the "first N rows" rule and resolves the "phantom
+  extra fiducial" limitation (plan Section 5 item 8).** Full design is in the
+  development plan, Section 1.2.4 (with matching PLANNED REVISION notes in
+  Sections 1.2, 2.7, 2.9 and a resolution note under Section 5). **Nothing is
+  implemented yet; the shipped tool still uses the positional split.**
+
+  **How it came up.** A README refresh was followed by an interactive discussion
+  of the phantom-fiducial limitation. The user widened it to the underlying
+  question: there is no generic, reliable way to know which rows of an arbitrary
+  instrument file are fiducials. The LMD team controls the LMD side, but the
+  slide goes to another lab, which images it and returns the file, so the LMD
+  team cannot verify any positional rule ("how would they know for sure?").
+
+  **Decisions (all from the user, one question at a time):**
+  1. The "first N rows" rule is REMOVED, including any operator prompt of the
+     form "are the first K rows fiducials?" (the LMD operator cannot know).
+  2. Route 1 (primary): a `fiducial` column in the instrument file, added by the
+     imaging lab by hand if needed. Accepted values, case-insensitive: `true`/`1`
+     = fiducial; `false`/`0`/blank = not a fiducial; anything else is a hard
+     fail naming the row (typos caught immediately).
+  3. Route 2 (fallback): a fiducial designation file (`--fiducial-designation`,
+     name suggested) read by ONE generic reader (CSV with `x`/`y` columns, or
+     plain `x,y` lines). Fiducials identified by coordinates only (names/row
+     numbers are not universal). Match to the main file within ~1e-6: all found =
+     remove them from the targets; none found = main file is targets only;
+     partial = hard fail (mismatched files). Neither route present = hard fail
+     naming both.
+  4. Count rule over K (instrument fiducials), I (intended), M (LMD measured):
+     `K == I` proceeds; `K == I - 1` proceeds if the Section 2.6 rescue already
+     identified the missing fiducial; `K == I - 1` with `M == I` is allowed only if
+     the margin test decisively identifies the unmatched LMD fiducial and the
+     operator confirms; any other `K` hard-fails. It does not catch a lab marking
+     the wrong rows as fiducials; the correspondence/residual QC remains the
+     backstop for that.
+  5. Ordering unchanged: pairing is resolved by the correspondence search, and
+     the operator is asked only when it differs from the file's row order.
+  6. `--barcode <text>`: every covered filename (`--lmd-fiducials`,
+     `--instrument`, and the designation file when given; NOT
+     `--intended-fiducials`, a generic reusable pattern) must contain it as a
+     case-sensitive substring of the filename. Required in `lmd-register`;
+     optional in `lmd-preview-qc`.
+
+  **Process notes.** The agent's early questions were badly phrased: an
+  "ordering" question was asked three times without explaining what the ordering
+  behavior was (the user had to say "explain it first"), and a question about the
+  designation file's reader was asked twice before being made concrete. Two user
+  replies arrived out of order and were applied when noticed. A separate plan file
+  (`plans/fiducial_identification_plan.md`) was created first, then the user said
+  not to create a separate planning doc; its content was folded into Section
+  1.2.4 of the development plan and that file is to be removed.
+
+  **Open points (decide at implementation):** both a column and a designation file
+  given (hard fail suggested); the argument's exact name; a designated coordinate
+  matching more than one row (hard fail suggested); header handling when the
+  generic CSV parser gains the optional `fiducial` column; where the instrument-
+  side missing-fiducial logic lives (thin wrapper over `identify_missing_fiducial`
+  preferred). Existing fixtures, tests and scripts that rely on the positional
+  split (including the calibration-study files and `scripts/run_register_e2e.py`)
+  must be migrated deliberately.
