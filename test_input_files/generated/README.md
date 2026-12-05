@@ -840,6 +840,18 @@ Note on variants A/B: QC distinguishes them only by RMS (B is better); neither
 shows a decisive single-fiducial outlier, so the pipeline does not on its own
 say which M3 reading is the right one.
 
+## Follow-up data set: 40x vs 63x measuring objective (2026-12-04 files)
+
+A second set of real files (`test_input_files/refiducialcoordinates_2/`) measured
+the same physical fiducials and ROIs at both 40x and 63x at slide position 1,
+plus a rotated slide position 3 at 40x. It was used to re-test Hypothesis 3
+above with matched objectives: the ROI residuals stayed higher than the
+fiducial residuals even when fiducials and ROIs were all 40x, so objective
+mismatch is not supported as the main cause. See
+[`test_input_files/generated_2/README.md`](../generated_2/README.md) for the
+subsets, Tests A and B, the `square_LL` findings and the mark-type precision
+comparison. Test C (the 40x-fiducial / 63x-ROI case) was not run.
+
 ## Not yet done (separate follow-up task)
 
 - The interactive prompt paths (non-positional correspondence, out-of-bounds

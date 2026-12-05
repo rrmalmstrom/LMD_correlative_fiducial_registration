@@ -3828,3 +3828,27 @@ of the above. NEXT: Phase 2, starting with item 2.1 (YAML config module))
   preferred). Existing fixtures, tests and scripts that rely on the positional
   split (including the calibration-study files and `scripts/run_register_e2e.py`)
   must be migrated deliberately.
+- **2026-12-05 -- 40x vs 63x measuring-objective study on a second real data set
+  (analysis only; no change to the shipped tool, its tests or any threshold).**
+  New files `test_input_files/refiducialcoordinates_2/` (slide position 1 measured
+  at both 40x and 63x; slide position 3 rotated, 40x only). Split by the
+  `Objective` column into `test_input_files/generated_2/` by
+  `scripts/generate_test_subsets_2.py`. Tests A (slidepos1 40x vs slidepos3 40x) and
+  B (slidepos1 63x vs slidepos3 40x) via `scripts/analyze_objective_tests_AB.py` and
+  `scripts/plot_objective_tests_AB.py`; mark-type precision via
+  `scripts/analyze_mark_type_precision.py`. Full write-up, with caveats:
+  `test_input_files/generated_2/README.md`.
+  Findings (one slide, four ROIs, one slidepos3 file -- small-sample observations):
+  fiducial full-fit RMS 0.29-0.32 um; `circle_center` ROI residuals 2.7 um (A) and
+  1.3 um (B), higher than the fiducial leave-one-out error (0.4-1.2 um) even with
+  matched objectives, so objective mismatch is NOT supported as the main cause of
+  the ROI-vs-fiducial gap (the Hypothesis 3 in `test_input_files/generated/README.md`).
+  A consistent dx of about -1 to -2.5 um on the circle ROIs needs replication.
+  Slidepos3 `square_LL` is displaced by hundreds of um in a way proportional to each
+  ROI's circle-to-corner vector; consistent with a wrong corner only if the ROI
+  squares differ in size (about 240/120/80/34 um) -- OPEN QUESTION for the
+  technician. No valid circle-vs-corner precision test is possible with the
+  slidepos3 `square_LL` points; slidepos2 (old data) leans slightly toward corners,
+  the slide-one repeat slightly the other way, both within sampling uncertainty.
+  Test C (40x fiducials / 63x ROIs, one file as ground truth) was parked; its
+  design was not settled.
