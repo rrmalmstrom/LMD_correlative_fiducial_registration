@@ -248,6 +248,119 @@ uncertainty. No claim is made either way; resolving it needs many more ROIs of
 each type, ideally the same ROIs at two mountings with the corner marked
 consistently.
 
+## Why are the `circle_center` ROI residuals larger than the fiducial residuals?
+
+Follow-up to Tests A and B (2026-12-07). Script:
+[`scripts/analyze_roi_gap_raw_vectors_and_noise.py`](../../scripts/analyze_roi_gap_raw_vectors_and_noise.py)
+(noise simulation, raw pairwise vectors, leave-one-out). The slide-one-only
+self-registration check is
+[`scripts/analyze_slidepos1_self_transform.py`](../../scripts/analyze_slidepos1_self_transform.py).
+Everything is slide position 3 vs slide position 1 (Tests A and B) unless stated.
+One slide, two mountings, four ROIs, five fiducials; Tests A and B share the same
+slidepos3 points, so they are not independent.
+
+### Slide one only, fiducials fitted onto themselves
+
+Fitting a slidepos1 file's fiducials onto the same fiducials gives the identity
+(scale 1.000000000, differences about 1e-16) and every ROI moves by 0.000000 um, for
+both the 40x and the 63x file. This confirms the pipeline math; it says nothing about
+real registration error. Fitting the 40x fiducials onto the 63x fiducials (same
+mounting, measured twice) is not trivial: the transform moves every ROI by 1.6-1.7 um
+(mean move (+0.83, +1.41) um), the ROIs actually moved (-0.55, +1.49) um on average,
+and the mean absolute residual is 1.54 um (circle 1.51, square 1.57), mostly in x
+(mean residual (+1.38, -0.08) um).
+
+### Fiducial scatter alone does not explain the ROI error
+
+The fiducial full-fit RMS is optimistic: a 5-point affine fit has only 4 degrees of
+freedom left and absorbs noise. A Monte Carlo (the fitted transform treated as exact,
+noise on both slides' fiducials at the level that reproduces the observed 0.29-0.32 um
+RMS, about 0.25 um per coordinate per side) predicts a circle-ROI error of only
+0.2 um (95th percentile 0.4-0.5 um). The observed 2.71 um (Test A) and 1.32 um (Test B)
+are 6-12 times that.
+
+### What per-ROI picking noise would be needed
+
+Adding independent Gaussian noise to each circle ROI on both slides, the observed mean
+residuals correspond to about 1.5 um (Test A) and 0.75 um (Test B) per coordinate. That
+noise would scatter the four ROIs against each other: a 4-circle affine self-fit would
+leave about 1.3 um (A) and 0.67 um (B), against 0.37 and 0.28 um observed. The observed
+self-fit matches noise of only about 0.3-0.4 um. Independent picking noise cannot explain
+the large residual and the tight self-fit together. That self-fit is itself weak evidence
+(four points, six parameters, two degrees of freedom left), and it removes any shared
+offset of the four ROIs by construction.
+
+### Raw pairwise vectors (no fit, no transform)
+
+For every pair of marks the (dx, dy) vector and the distance between them were compared
+across slides (slidepos3 vectors sign-flipped to undo the roughly 180 degree rotation,
+the only adjustment). A common shift of all points cancels. RMS of the vector differences
+(um), with the largest single difference in brackets:
+
+| Comparison | Circle ROIs (6 pairs) | Cross fiducials (10 pairs) |
+|---|---|---|
+| slide 1, 40x vs 63x (same mounting) | 1.10 (1.65) | 1.06 (1.80) |
+| slide 3 vs slide 1 40x (Test A) | 2.03 (3.04) | 1.68 (2.56) |
+| slide 3 vs slide 1 63x (Test B) | 1.43 (2.08) | 1.44 (2.47) |
+
+- Crosses and circles disagree between slides by about the same absolute amount. The
+  low fiducial full-fit RMS had hidden this, because the fit absorbs part of it. A
+  1-2 um vector disagreement is a much smaller fraction of the fiducial vectors
+  (500-11000 um long) than of the ROI vectors (660-1130 um).
+- Even the same mounting measured twice (slide 1, 40x vs 63x) disagrees by about 1 um
+  RMS. Remounting and rotating adds roughly 1 um more, for both mark types.
+- At slide 3 the ROI distances are consistently shorter than at slide 1 (5 of 6 negative
+  vs 40x, largest -2.2 and -2.9 um at the pairs with ROI_0), a compression of about 0.4%
+  of a 660 um vector, against about 0.01% for the fiducial distances. The slide 3
+  vector differences lean one way in y (mean (+0.25, +1.70) um for the ROIs, (+0.12,
+  -0.92) um for the fiducials, both vs 40x).
+
+Leave-one-out on the vectors (RMS in um with the named point left out; 3 pairs remain
+for the ROIs, 6 for the fiducials, so these are rough):
+
+| | all | ROI_0 out | ROI_1 out | ROI_2 out | ROI_3 out |
+|---|---|---|---|---|---|
+| ROIs, slide 1 40x vs 63x | 1.10 | **0.45** | 1.28 | 1.19 | 1.26 |
+| ROIs, slide 3 vs 40x | 2.03 | **1.19** | 2.44 | 2.09 | 2.16 |
+| ROIs, slide 3 vs 63x | 1.43 | 1.25 | 1.56 | 1.60 | 1.29 |
+
+| | all | M0 out | M1 out | M2 out | M3 out | M4 out |
+|---|---|---|---|---|---|---|
+| Fiducials, slide 1 40x vs 63x | 1.06 | 1.05 | **0.59** | 1.18 | 1.18 | 1.17 |
+| Fiducials, slide 3 vs 40x | 1.68 | 1.84 | 1.59 | 1.73 | **1.43** | 1.80 |
+| Fiducials, slide 3 vs 63x | 1.44 | 1.66 | 1.46 | 1.37 | **0.99** | 1.61 |
+
+On slide one a single point drives each number (ROI_0 for the circles, M1 for the
+crosses); without it both sets agree to about 0.5-0.6 um. At slide 3 the disagreement
+stays at about 1.2-1.8 um for both mark types after dropping the worst point, so the
+remounting adds about 1 um beyond that floor. The two outlier points are on opposite
+sides of the slide; whether they repeat is unknown.
+
+### Possible sources, and how far each has been addressed
+
+| Source | Evidence | Verdict |
+|---|---|---|
+| Fiducial picking noise alone | Monte Carlo predicts about 0.2 um ROI error | Ruled out |
+| Extrapolation from the fiducials, affine overfitting | First data set (correlation -0.2; rigid/similarity fits slightly worse) | Ruled out there, not re-tested here |
+| Measuring-objective mismatch | Test A (all 40x) still shows the gap; a 40x vs 63x shift of about 1.5 um north exists | Not the main cause; one session per objective cannot separate it from repeatability |
+| Circle-specific picking noise | Noise sweep and raw vectors: crosses disagree about as much | Weakened, not excluded (ROI distances compress more at slide 3) |
+| Remounting / rotating the slide | Raw vectors add about 1 um for both mark types | Likely contributor, cause unidentified |
+| One poorly measured point (ROI_0, M1) | Leave-one-out | Contributes; not shown to repeat |
+| A shared offset of the ROI cluster relative to the fiducials | All four circle ROIs shifted the same way by 1-2.4 um after the fiducial transform | **Not addressed**: pairwise vectors cancel any shared shift by construction |
+
+Not done: a fit-free comparison of how the fiducial cluster and the ROI cluster each
+shift as a whole (centroid) between slides; any repeat measurement of one mounting.
+
+### Proposed follow-up experiment (not run)
+
+Repeated measurements with the factors varied on purpose: the same marks several times
+in one mounting (picking noise by mark type), again after remounting and at another
+orientation (remount effect), 40x and 63x interleaved (objective effect versus drift),
+crosses and circles in both the fiducial and ROI roles, and at least 12-20 ROIs spread
+across the field rather than four clustered about 2 mm from the fiducial centroid.
+Compare single versus averaged fiducial picks and fiducials placed near the ROIs.
+Record the order and time of every measurement, and use a second operator for part.
+
 ## Test C (not run)
 
 The 40x-fiducial / 63x-ROI mismatch test, treating one file as ground truth and

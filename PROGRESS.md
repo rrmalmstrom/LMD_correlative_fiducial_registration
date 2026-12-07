@@ -3852,3 +3852,22 @@ of the above. NEXT: Phase 2, starting with item 2.1 (YAML config module))
   the slide-one repeat slightly the other way, both within sampling uncertainty.
   Test C (40x fiducials / 63x ROIs, one file as ground truth) was parked; its
   design was not settled.
+- **2026-12-07 -- why are the `circle_center` ROI residuals larger than the fiducial
+  residuals? (analysis only; no change to the shipped tool, its tests or any
+  threshold).** Scripts `scripts/analyze_slidepos1_self_transform.py` and
+  `scripts/analyze_roi_gap_raw_vectors_and_noise.py`; full write-up in
+  `test_input_files/generated_2/README.md`. Findings (one slide, two mountings, four
+  ROIs, five fiducials; Tests A and B share the same slidepos3 points): fitting slide
+  one's fiducials onto themselves moves every ROI by exactly 0 (sanity check only).
+  A Monte Carlo shows fiducial picking noise alone predicts about 0.2 um of ROI error
+  against 1.3-2.7 um observed, so it is ruled out. Independent per-ROI picking noise
+  large enough to match (0.75-1.5 um per coordinate) would make the four ROIs disagree
+  among themselves by 0.7-1.3 um, but a 4-circle self-fit leaves only 0.28-0.37 um, so
+  it does not explain both. Raw pairwise vectors (no fit): crosses and circles
+  disagree between slides by about the same amount (1.1-2.0 um RMS); even the same
+  mounting measured at 40x and 63x disagrees by about 1 um RMS, driven by one point in
+  each set (ROI_0, M1); remounting adds about 1 um for both mark types. The low
+  fiducial full-fit RMS was optimistic because the 5-point fit absorbs part of the
+  disagreement. A shared offset of the ROI cluster relative to the fiducials is NOT
+  addressed (pairwise vectors cancel it) and is the open question. A repeat-measurement
+  experiment is proposed in the README, not run.
