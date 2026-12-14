@@ -3871,3 +3871,59 @@ of the above. NEXT: Phase 2, starting with item 2.1 (YAML config module))
   disagreement. A shared offset of the ROI cluster relative to the fiducials is NOT
   addressed (pairwise vectors cancel it) and is the open question. A repeat-measurement
   experiment is proposed in the README, not run.
+- **2026-12-14 -- third real data set: repeat picks of the same fiducials, 10 spread-out
+  ROIs, and an overall conclusion across all three data sets (analysis only; no change
+  to the shipped tool, its tests or any threshold).** New files
+  `test_input_files/refiducialcoordinates_3/` (2026-12-11, all 40x, one mounting, slide
+  never removed from the stage, one operator): `fiducial_measurement1/2/3.txt` (the same
+  five cross fiducials picked at 14:11, 14:16, 14:33; rows in scrambled order, matched by
+  name) and `ROI_marks.txt` (10 ROIs at 15:15 plus a fiducial pick identical to
+  measurement3, counted once). Row No. 64 of the ROI file has the Comment `.` (assumed
+  ROI_6; kept as `ROI_6?`; confirm with the technician). Full write-up with tables and
+  caveats: `test_input_files/refiducialcoordinates_3/README.md`. Three new scripts,
+  all verified by an independent plain-numpy recomputation:
+  `scripts/analyze_repeat_pick_noise.py` (raw, fit-free repeat-pick noise),
+  `scripts/analyze_repeat_pick_affine.py` (affine fits between picks: raw vs shift-removed
+  vs full fit vs leave-one-out) and `scripts/analyze_roi_fiducial_choice_sensitivity.py`
+  (ROIs registered with each fiducial pick; writes
+  `test_input_files/generated_qc_runs/roi_fiducial_choice_sensitivity.png`, gitignored).
+  Findings (five marks, three picks, ten ROIs, one slide, one operator, so small-sample
+  numbers): (1) single-pick sigma about 0.5 um per coordinate once each pick's common
+  shift is removed (0.73 um with it); pairwise vectors between marks differ by 1.2-1.5 um
+  RMS between picks, the same as the 40x-vs-63x (1.06) and remount-and-rotate (1.4-1.7)
+  comparisons of the second data set, so for the fiducials pick noise alone nearly
+  accounts for the earlier remount disagreement and the earlier "remount adds about
+  1 um" reading is not supported. (2) The later picks sit east of the first by 1.2-1.5 um
+  at all five marks (dx positive at 5 of 5); the marks' directions agree (length of the
+  mean unit vector 0.92-0.93 for the two pairs with meas1) but the size varies
+  0.4-2.5 um by mark, most of the shift occurred between 14:11 and 14:16, and the affine
+  fits between picks show no rotation or scale change (rotation 0.002-0.01 degrees,
+  scale within 0.0001 of 1). The slide stayed on the stage, so the differences are a
+  mix of operator pick variability and any stage or slide drift; this data cannot
+  separate them and the pick order within a pass is unknown. (3) What the transform
+  adds: leave-one-out RMS between picks 1.1-1.3 um (mean 1.22) against a raw 1.4 um
+  and a full-fit RMS of 0.53 um (optimistic), so for points not used in the fit the
+  transform adds little. (4) Registering the ROIs with each fiducial pick moves them
+  0.57-1.57 um mean (0.46-0.68 um RMS for the mean-of-three and median-of-three frames),
+  mostly one common vector; no growth with distance from the fiducial centroid (n = 10,
+  correlations -0.22 to +0.52 with inconsistent signs); the fiducials move by the same
+  amount as the ROIs, so the transform does not amplify the pick differences. (5) Mean
+  vs median: medians are 0.1-0.2 um lower than means and change no conclusion.
+  **Overall conclusion across the three data sets**: under the idealized conditions
+  (one slide, one operator, LMD-class equipment, same-objective picks of centred marks,
+  ROIs inside the fiducial footprint) registered ROIs land typically within about
+  1-3 um of the intended position, most often 1-2 um (10-20% of the default 15 um target
+  radius); ground-truth comparisons (data sets 1 and 2: 1.3-2.7 um) and the input
+  variability floor (data set 3) agree in size, so most of this error is plausibly
+  picking and stage noise rather than something the affine transform adds. Caveats: data
+  set 3 does not measure ROI accuracy (the ROIs were measured once); only data sets 1
+  and 2 compare ROIs with ground truth and they used four clustered ROIs; everything is
+  the best case (no other instrument or operator, no objective mismatch between
+  fiducials and ROIs); a 6.6 um systematic 10x-vs-63x ROI offset (data set 1, one
+  session, not replicated) is not removed by the transform; `square_LL` at slidepos3 is
+  off by tens to hundreds of um from an orientation-dependent labelling problem and is
+  excluded; the roughly 2.7 um ROI residual of data set 2 Test A and the shared ROI
+  offset candidate remain open. No QC threshold was changed or calibrated from these
+  numbers. Suggested follow-ups (not done): randomised-order repeat picks of fiducials
+  and ROIs, at least one remount, a second operator or instrument, and ROIs near and
+  beyond the fiducial footprint.

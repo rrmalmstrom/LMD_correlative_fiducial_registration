@@ -852,6 +852,19 @@ mismatch is not supported as the main cause. See
 subsets, Tests A and B, the `square_LL` findings and the mark-type precision
 comparison. Test C (the 40x-fiducial / 63x-ROI case) was not run.
 
+## Third data set: repeat picks and 10 spread-out ROIs (2026-12-11 files)
+
+A third set of real files (`test_input_files/refiducialcoordinates_3/`) holds
+three picks of the same five fiducials in one mounting (slide never removed)
+plus ten ROIs spread 1.8-5.7 mm from the fiducial centroid. It measures the
+best-case variability of the inputs (about 0.5 um per coordinate per pick,
+1.2-1.5 um RMS in pairwise vectors), what the affine transform adds for points
+it was not fitted to (little: leave-one-out about 1.2 um against a raw 1.4 um)
+and how far the registered ROIs move with the choice of fiducial pick (0.5-1.6
+um). The README there also gives the overall conclusion across all three data
+sets and its caveats: see
+[`test_input_files/refiducialcoordinates_3/README.md`](../refiducialcoordinates_3/README.md).
+
 ## Not yet done (separate follow-up task)
 
 - The interactive prompt paths (non-positional correspondence, out-of-bounds

@@ -368,6 +368,17 @@ the other as the instrument file, is parked. The design was not settled. Test A
 already tests the underlying hypothesis in the other direction (matched
 objectives, residual gap persists).
 
+## Follow-up: repeat picks in one mounting (third data set)
+
+The third data set
+([`test_input_files/refiducialcoordinates_3/README.md`](../refiducialcoordinates_3/README.md))
+re-picked the same five fiducials three times without moving the slide. The
+picks differ by 1.2-1.5 um RMS in pairwise vectors, as much as the 40x vs 63x
+(1.06 um) and remount-and-rotate (1.4-1.7 um) comparisons above, so the "remount
+adds about 1 um beyond the pick floor" reading in the section above is not
+supported for the fiducials; the pick noise alone nearly accounts for it. That
+README also gives the overall conclusion across all three data sets.
+
 ## Open items
 
 - Repeat a 40x (and 63x) measurement of the same slide position to see whether
