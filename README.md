@@ -13,6 +13,9 @@ dissect the intended targets.
 > with values derived from real data.** See
 > [Status and known limitations](#status-and-known-limitations).
 
+**New to the tool? Start with the [quick start guide](QUICKSTART.md)**: clone,
+set up, and try both modes on the example files in a few minutes.
+
 Documents:
 
 - [`plans/LMD_fiducial_matching_development_plan.md`](plans/LMD_fiducial_matching_development_plan.md:1)

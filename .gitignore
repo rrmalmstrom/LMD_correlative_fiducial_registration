@@ -20,3 +20,7 @@ tmp_plot_drafts/*.png
 # artifacts (reports, plots, CSV summaries), never committed. The 27
 # INPUT files under test_input_files/generated/ themselves ARE tracked.
 test_input_files/generated_qc_runs/
+
+# Personal copy of the QC config made by following QUICKSTART.md
+# (cp config/qc_thresholds.example.yaml config.yaml) -- never committed.
+/config.yaml
