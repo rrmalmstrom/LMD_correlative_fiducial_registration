@@ -323,6 +323,7 @@ def run_registration(
     # failed, so it must exist even when the final LMD output file is
     # withheld below.
     output_path = Path(output_path)
+    output_path.parent.mkdir(parents=True, exist_ok=True)
     plots_pdf_path = output_path.with_name(f"{output_path.stem}_plots.pdf")
     save_qc_plots_pdf(
         lmd_fiducials=lmd_fiducials,

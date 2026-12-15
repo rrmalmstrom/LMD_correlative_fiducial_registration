@@ -13,7 +13,7 @@ dissect the intended targets.
 > with values derived from real data.** See
 > [Status and known limitations](#status-and-known-limitations).
 
-**New to the tool? Start with the [quick start guide](QUICKSTART.md)**: clone,
+**New to the tool? Start with the [quick start guide](QUICKSTART.txt)**: clone,
 set up, and try both modes on the example files in a few minutes.
 
 Documents:
@@ -64,15 +64,12 @@ Key behaviours:
 
 ## Setup
 
-### 1. Create the conda/mamba environment
+### 1. Create the conda environment
 
 ```sh
-mamba env create -f environment.yml
+conda env create -f environment.yml
 conda activate lmd-fiducial-matching
 ```
-
-(If you don't have `mamba`, `conda env create -f environment.yml` works too,
-just slower.)
 
 ### 2. Install the package in editable mode
 

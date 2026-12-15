@@ -587,6 +587,33 @@ def test_run_registration_writes_output_when_qc_passes(tmp_path):
     assert output_path.exists()
 
 
+def test_run_registration_creates_missing_output_directory(tmp_path):
+    """--output may point into a folder that does not exist yet (as in
+    QUICKSTART.txt); the folder must be created rather than crashing with
+    FileNotFoundError when the plots PDF is written.
+    """
+    lmd_fiducials_path = FIXTURES_DIR / "palmrobo_matching_generic_instrument.txt"
+    intended_fiducials_path = tmp_path / "intended.txt"
+    intended_fiducials_path.write_text(lmd_fiducials_path.read_text())
+    instrument_path = FIXTURES_DIR / "generic_instrument.csv"
+    config_path = _write_config(tmp_path)
+    output_path = tmp_path / "new_folder" / "nested" / "output.txt"
+
+    run_registration(
+        lmd_fiducials_path=lmd_fiducials_path,
+        instrument_path=instrument_path,
+        instrument_type="generic_csv",
+        intended_fiducials_path=intended_fiducials_path,
+        config_path=config_path,
+        output_path=output_path,
+        target_radius=15,
+        prompt_fn=lambda message: True,
+    )
+    assert output_path.exists()
+    assert (output_path.parent / "output_qc_report.md").exists()
+    assert (output_path.parent / "output_plots.pdf").exists()
+
+
 # ---------------------------------------------------------------------------
 # 3.7/3.8 -- run_registration must always generate the three Section 3.7
 # plots plus a Markdown QC report (regardless of pass/fail), alongside the

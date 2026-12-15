@@ -1,0 +1,286 @@
+QUICK START FOR LAB MEMBERS
+===========================
+
+How to set up the tool and run it from the command line on your own files.
+It assumes all of your files are PALMRobo exports.
+
+STATUS: development / pre-calibration. The QC thresholds are placeholders and
+have not been calibrated against real data. Do not rely on this tool for real
+dissections yet.
+
+HOW TO READ THIS FILE
+  Lines indented by 4 spaces are commands. Type or paste ONLY those lines
+  into the Terminal app, then press Return. Do not type the 4 leading spaces
+  (pasting them is harmless).
+  A line ending in a backslash (\) continues on the next line. You may also
+  join the lines into one long line and leave out the backslashes.
+
+
+-------------------------------------------------------------------------
+0. WHAT THE TOOL IS
+-------------------------------------------------------------------------
+
+The tool is two commands:
+
+  lmd-preview-qc   Mode A: while the slide is still on the other microscope.
+  lmd-register     Mode B: after the slide is back on the LMD.
+
+There are no shell scripts and no Python files to open. Do NOT put "python"
+in front of these commands. They are not Python files in your folder; they
+are small launcher programs that the install in step 1 creates, and each one
+already contains the right "python" inside it. Just type the command name:
+
+    lmd-register --help
+
+(NOT "python lmd-register --help": that makes Python look for a file called
+lmd-register in your current folder, fails, and prints
+"python: can't open file ... No such file or directory".)
+
+The commands exist ONLY inside the conda environment named
+"lmd-fiducial-matching". A fresh Terminal window does not have them. If you
+type them in a fresh window you get:
+
+    zsh: command not found: lmd-register
+
+That is not a broken install. It means the environment is not switched on in
+that window. Fix it with the next command (it is also step 2 below).
+
+
+-------------------------------------------------------------------------
+1. ONE-TIME SETUP
+-------------------------------------------------------------------------
+
+Open the Terminal app. Get the code:
+
+    git clone https://github.com/rrmalmstrom/LMD_correlative_fiducial_registration.git
+    cd LMD_correlative_fiducial_registration
+
+Create the environment (needs conda):
+
+    conda env create -f environment.yml
+
+Switch the environment on:
+
+    conda activate lmd-fiducial-matching
+
+Install the tool into the environment. THIS IS THE STEP THAT CREATES THE
+lmd-register AND lmd-preview-qc COMMANDS. The "." at the end is part of the
+command, and you must be inside the repository folder:
+
+    pip install -e .
+
+Check that it worked:
+
+    lmd-register --help
+
+You should see text starting with "usage: lmd-register".
+
+Make your own copy of the settings file (from inside the repository folder):
+
+    cp config/qc_thresholds.example.yaml config.yaml
+
+To get updates later, run "git pull" in the repository folder.
+
+
+-------------------------------------------------------------------------
+2. EVERY TIME YOU OPEN A NEW TERMINAL WINDOW
+-------------------------------------------------------------------------
+
+Run this first, before using the tool:
+
+    conda activate lmd-fiducial-matching
+
+The start of your prompt should then show (lmd-fiducial-matching). If it
+shows (base) or nothing, the commands will not be found.
+
+You do not need to be in the repository folder to activate the environment,
+but the example commands below that use relative paths such as config.yaml
+or test_input_files/... do need your Terminal to be in the repository folder.
+To go there (adjust the path to where you cloned it):
+
+    cd ~/Desktop/Programming/LMD_fiducial_matching
+
+If you cannot activate the environment, you can still run the tools by
+giving their full path. Use this in place of lmd-register or lmd-preview-qc:
+
+    ~/anaconda3/envs/lmd-fiducial-matching/bin/lmd-register --help
+
+(If conda is installed somewhere other than ~/anaconda3, for example
+~/miniconda3 or ~/miniforge3, change that part of the path.)
+
+
+-------------------------------------------------------------------------
+3. TRY IT ON THE EXAMPLE FILES (OPTIONAL, ONE MINUTE)
+-------------------------------------------------------------------------
+
+The repository includes example files, so you can see the tool work before
+using your own. Make sure you are inside the repository folder and the
+environment is on (step 2), then run:
+
+    lmd-preview-qc \
+      --intended-fiducials test_input_files/generated_2/slidepos1_obj40_reference.txt \
+      --instrument test_input_files/generated_2/slidepos1_obj40_ground_truth.txt \
+      --instrument-type palmrobo \
+      --config config.yaml \
+      --output-dir example_preview
+
+It prints a QC report with "Overall Result: PASS" near the top, and creates a
+folder called example_preview containing preview_qc_report.md and
+preview_plots.pdf. You can delete that folder afterwards.
+
+
+-------------------------------------------------------------------------
+4. THE FILES YOU NEED
+-------------------------------------------------------------------------
+
+Put your files in one folder, for example ~/my_slide/. Every file is a
+PALMRobo export.
+
+  Intended fiducials
+      The fiducial marks as they were ORIGINALLY ETCHED on the slide.
+      Exported from the LMD right after etching.
+
+  Instrument file
+      The file from the OTHER microscope (not the LMD). It lists the
+      fiducials FIRST, then the targets you want to cut.
+      Exported from the other microscope.
+
+  LMD fiducials
+      The fiducial marks RE-MEASURED ON THE LMD TODAY, after the slide goes
+      back on the LMD.
+      Exported from the LMD after you re-find the marks.
+
+Two rules for the instrument file:
+
+  - The first rows must be the fiducials, one for each fiducial in the LMD
+    fiducials file. Everything after them is treated as a target.
+  - Every row needs a unique name (the "Comment" column).
+
+File paths: give the full path to each file (for example
+~/my_slide/instrument.txt), or a path relative to the folder your Terminal is
+currently in (type "pwd" to see it). If a path contains spaces, put it in
+quotes: "~/my slide/instrument.txt". A quick way to get a file's path: drag
+the file from Finder into the Terminal window.
+
+
+-------------------------------------------------------------------------
+5. MODE A: PREVIEW CHECK  (lmd-preview-qc)
+-------------------------------------------------------------------------
+
+WHEN: while the sample is still on the other microscope, before it goes back
+on the LMD. It checks that your fiducial measurements are good enough while
+you can still re-image. It does not make an LMD file.
+
+    lmd-preview-qc \
+      --intended-fiducials ~/my_slide/intended_fiducials.txt \
+      --instrument ~/my_slide/instrument.txt \
+      --instrument-type palmrobo \
+      --config config.yaml \
+      --output-dir ~/my_slide/preview
+
+Replace the file names with yours. What each part means:
+
+  --intended-fiducials   Your intended (etched) fiducials file.
+  --instrument           Your instrument file.
+  --instrument-type      The format of the instrument file. Type "palmrobo"
+                         exactly as shown.
+  --config               Your settings file from step 1. "config.yaml" works
+                         if your Terminal is in the repository folder;
+                         otherwise give its full path.
+  --output-dir           A folder to save the QC report and plots in. It is
+                         created for you.
+
+It prints a QC report and saves it, with plots, in the output folder
+(preview_qc_report.md and preview_plots.pdf). "Overall Result: PASS" means
+the fiducials look good.
+
+
+-------------------------------------------------------------------------
+6. MODE B: FULL REGISTRATION  (lmd-register)
+-------------------------------------------------------------------------
+
+WHEN: once the slide is back on the LMD and you have re-measured the
+fiducials. It converts your targets to LMD coordinates and writes the file
+you import into the LMD, but only if QC passes.
+
+    lmd-register \
+      --lmd-fiducials ~/my_slide/lmd_fiducials.txt \
+      --intended-fiducials ~/my_slide/intended_fiducials.txt \
+      --instrument ~/my_slide/instrument.txt \
+      --instrument-type palmrobo \
+      --config config.yaml \
+      --output ~/my_slide/lmd_targets.txt
+
+Replace the file names with yours. What each part means:
+
+  --lmd-fiducials        Your LMD fiducials file (re-measured today).
+  --intended-fiducials   Your intended (etched) fiducials file. The tool
+                         compares it with the LMD fiducials to check this is
+                         the right slide.
+  --instrument           Your instrument file.
+  --instrument-type      The format of the instrument file. Type "palmrobo"
+                         exactly as shown.
+  --config               Your settings file from step 1.
+  --output               The name of the new LMD file to create. The folder
+                         is created if needed. The QC report and plots are
+                         saved next to it, named lmd_targets_qc_report.md and
+                         lmd_targets_plots.pdf for the example above.
+
+It prints a QC report. If every check passes, the new LMD import file is
+written to the --output path.
+
+Optional: add  --target-radius 15  to set the typical radius of your cut
+targets in micrometers (default 15).
+
+
+-------------------------------------------------------------------------
+7. IF SOMETHING GOES WRONG
+-------------------------------------------------------------------------
+
+zsh: command not found: lmd-register   (or lmd-preview-qc)
+    The environment is not switched on in this window. Run:
+        conda activate lmd-fiducial-matching
+    If that says the environment does not exist, or the command is still not
+    found, go to the repository folder and redo step 1:
+        pip install -e .
+    Or use the full-path form shown in step 2.
+
+python: can't open file '.../lmd-register': [Errno 2] No such file or directory
+    You typed the word "python" in front of the command. Do not. lmd-register
+    and lmd-preview-qc are not Python files in your folder; they are commands
+    that exist only inside the activated conda environment. Type just:
+        lmd-register --help
+    NOT:
+        python lmd-register --help
+
+conda: command not found   (or "conda activate" does nothing useful)
+    conda itself is not set up for your shell. Run this once, then close and
+    reopen the Terminal window:
+        conda init zsh
+
+FileNotFoundError: ... No such file or directory
+    One of the paths you typed does not exist. The file name in the error is
+    the one that is wrong. Check spelling, or drag the file from Finder into
+    the Terminal to get its exact path. Relative paths such as config.yaml
+    are looked up in the folder your Terminal is currently in ("pwd" shows
+    it).
+
+error: the following arguments are required: ...
+    You left out a required option. Compare your command with the examples.
+
+RuntimeError: QC checks failed
+    There is no override. If a QC check fails, the report says which one and
+    why, and no LMD file is written. That is the tool working as intended,
+    not a crash. Fix the cause (usually a bad fiducial measurement or the
+    wrong file) and run again.
+
+A y/n question
+    The tool may ask, for example, if the fiducials match in a different
+    order than listed. Read it and answer; "n" stops the run.
+
+
+-------------------------------------------------------------------------
+MORE INFORMATION
+-------------------------------------------------------------------------
+
+See README.md in the repository folder for the full documentation.
