@@ -149,13 +149,17 @@ never decides that for you. Each question appears between two rows of "="
 signs and ends with ">>> Your answer (y/n):". Type the answer, press Return:
 
   1st question, "Proceed?"                          type  y
-  2nd question, "Include these ... in the output?"  type  n
+  2nd question, "Include these ... in the output?"  type  y
 
 With those answers it prints a QC report with "Overall Result: PASS" and
 creates a folder called example_register containing lmd_targets.txt (the LMD
-import file, with the 8 in-bounds ROIs), lmd_targets_qc_report.md and
-lmd_targets_plots.pdf. You can delete that folder afterwards.
-(Answering n to the first question stops the run and writes no LMD file.)
+import file, with all 10 ROIs), lmd_targets_qc_report.md and
+lmd_targets_plots.pdf. The report also shows a warning (a "warn" check marked
+FAIL) naming ROI_2 and ROI_9 as outside the fiducials; it is a warning only
+and does not change the PASS. You can delete the folder afterwards.
+(Answering n to the first question stops the run and writes no LMD file.
+Answering y then n keeps the run going but leaves ROI_2 and ROI_9 out of the
+LMD file.)
 
 
 -------------------------------------------------------------------------
