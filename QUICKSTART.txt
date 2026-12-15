@@ -120,24 +120,42 @@ giving their full path. Use this in place of lmd-register or lmd-preview-qc:
 3. TRY IT ON THE EXAMPLE FILES (OPTIONAL, ONE MINUTE)
 -------------------------------------------------------------------------
 
-The repository includes example files, so you can see the tool work before
-using your own. Make sure you are inside the repository folder and the
-environment is on (step 2), then paste this one line:
+The repository includes example files (in test_input_files/refiducialcoordinates_3),
+so you can see the tool work before using your own. Make sure you are inside
+the repository folder and the environment is on (step 2).
 
-    lmd-preview-qc --intended-fiducials test_input_files/generated_2/slidepos1_obj40_reference.txt --instrument test_input_files/generated_2/slidepos1_obj40_ground_truth.txt --instrument-type palmrobo --config config/qc_thresholds.example.yaml --output-dir example_preview
+Mode A, the preview check. Paste this one line:
+
+    lmd-preview-qc --intended-fiducials test_input_files/refiducialcoordinates_3/20261211_fiducial_measurement1.txt --instrument test_input_files/refiducialcoordinates_3/20261211_ROI_marks.txt --instrument-type palmrobo --config config/qc_thresholds.example.yaml --output-dir example_preview
+
+  intended fiducials = 20261211_fiducial_measurement1.txt
+  instrument file    = 20261211_ROI_marks.txt (5 fiducials, then 10 ROIs)
 
 It prints a QC report with "Overall Result: PASS" near the top, and creates a
 folder called example_preview containing preview_qc_report.md and
 preview_plots.pdf. You can delete that folder afterwards.
 
-Mode B (lmd-register) works on the example files too. Paste this one line:
+Mode B, the full registration. Paste this one line:
 
-    lmd-register --lmd-fiducials test_input_files/generated_2/slidepos1_obj63_reference.txt --intended-fiducials test_input_files/generated_2/slidepos1_obj40_reference.txt --instrument test_input_files/generated_2/slidepos1_obj40_ground_truth.txt --instrument-type palmrobo --config config/qc_thresholds.example.yaml --output example_register/lmd_targets.txt
+    lmd-register --lmd-fiducials test_input_files/refiducialcoordinates_3/20261211_fiducial_measurement2.txt --intended-fiducials test_input_files/refiducialcoordinates_3/20261211_fiducial_measurement1.txt --instrument test_input_files/refiducialcoordinates_3/20261211_ROI_marks.txt --instrument-type palmrobo --config config/qc_thresholds.example.yaml --output example_register/lmd_targets.txt
 
-It prints a QC report with "Overall Result: PASS" and creates a folder called
-example_register containing lmd_targets.txt (the LMD import file),
-lmd_targets_qc_report.md and lmd_targets_plots.pdf. You can delete that folder
-afterwards.
+  LMD fiducials      = 20261211_fiducial_measurement2.txt
+  intended fiducials = 20261211_fiducial_measurement1.txt
+  instrument file    = 20261211_ROI_marks.txt (5 fiducials, then 10 ROIs)
+
+THIS ONE STOPS TO ASK YOU TWO QUESTIONS. That is expected: 2 of the 10 ROIs
+(ROI_2 and ROI_9) land outside the area covered by the fiducials, and the tool
+never decides that for you. Each question appears between two rows of "="
+signs and ends with ">>> Your answer (y/n):". Type the answer, press Return:
+
+  1st question, "Proceed?"                          type  y
+  2nd question, "Include these ... in the output?"  type  n
+
+With those answers it prints a QC report with "Overall Result: PASS" and
+creates a folder called example_register containing lmd_targets.txt (the LMD
+import file, with the 8 in-bounds ROIs), lmd_targets_qc_report.md and
+lmd_targets_plots.pdf. You can delete that folder afterwards.
+(Answering n to the first question stops the run and writes no LMD file.)
 
 
 -------------------------------------------------------------------------
