@@ -6,7 +6,7 @@ were taken without remounting the slide:
 
     measurement1  14:11   (rows in scrambled order)
     measurement2  14:16   (rows in a different scrambled order)
-    measurement3  14:33   (own file; the same five rows also sit at the end
+    measurement3  14:33   (own file; the same five rows also sit at the start
                            of 20261211_ROI_marks.txt, taken at 15:15)
 
 so differences between measurements are pure repeat-pick noise within one

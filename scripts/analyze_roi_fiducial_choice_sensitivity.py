@@ -6,7 +6,7 @@ Setup
 Three independent picks of the same five cross fiducials (M0-M4, 40x, one
 mounting, slide never removed): meas1 14:11, meas2 14:16, meas3 14:33. The
 ten ROIs (20261211_ROI_marks.txt, 15:15) were measured once, and that file's
-last five rows are a fiducial pick identical to meas3, so meas3 is the
+first five rows are a fiducial pick identical to meas3, so meas3 is the
 fiducial set that belongs to the ROIs. The fourth frame is the mean of the
 three picks.
 
@@ -36,8 +36,10 @@ Reported, in um:
      test_input_files/generated_qc_runs/roi_fiducial_choice_sensitivity.png
      (gitignored directory).
 
-Note on ROI_6: row No. 64 in the ROI file has the Comment '.', most likely
-ROI_6. The point is kept and labelled ROI_6? in the output.
+Note on ROI_6: row No. 64 in the ROI file originally had the Comment '.',
+most likely ROI_6; the file now names it ROI_6 (edited 2026-12-15). The
+"ROI_6?" relabelling below only applies to a '.' comment and no longer fires
+for the current file; it is kept so an unedited copy of the file still works.
 
 Usage:
     conda run -n lmd-fiducial-matching python scripts/analyze_roi_fiducial_choice_sensitivity.py

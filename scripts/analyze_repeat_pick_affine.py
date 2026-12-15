@@ -5,7 +5,7 @@ Three independent measurements of the SAME five cross fiducials (M0-M4,
 40x) in one mounting, slide never removed from the stage:
 
     meas1 14:11, meas2 14:16, meas3 14:33
-    (meas3's five rows are also the last five rows of 20261211_ROI_marks.txt)
+    (meas3's five rows are also the first five rows of 20261211_ROI_marks.txt)
 
 Raw (no fit) repeat-pick variability is the best-case floor for the input
 data: operator pick variability plus any stage/slide drift, not separated.

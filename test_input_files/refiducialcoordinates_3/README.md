@@ -8,18 +8,22 @@ mounting, the slide never removed from the stage, one operator):
 | `20261211_fiducial_measurement1.txt` | 14:11 | 5 fiducials M0-M4 (rows in scrambled order) |
 | `20261211_fiducial_measurement2.txt` | 14:16 | the same 5 fiducials, picked again |
 | `20261211_fiducial_measurement3.txt` | 14:33 | the same 5 fiducials, a third time |
-| `20261211_ROI_marks.txt` | 15:15 | 10 ROI points (ROI_1 to ROI_10) followed by a fiducial pick identical to `measurement3` (same coordinates and Z) |
+| `20261211_ROI_marks.txt` | 15:15 | a fiducial pick identical to `measurement3` (same coordinates and Z) listed first, followed by 10 ROI points (ROI_1 to ROI_10) |
 
 Notes on the files:
 
 - Matching is by mark name. The row order differs between the three fiducial files.
-- The five fiducial rows at the end of the ROI file are exactly `measurement3`
+- The five fiducial rows at the start of the ROI file (it was edited on
+  2026-12-15 to list them first, so it is a valid instrument file for
+  `lmd-register`: fiducials first, then targets) are exactly `measurement3`
   (max coordinate difference 0.000000 um, Z identical), so they are one
   measurement, counted once. `measurement3` is therefore the fiducial set that
   belongs to the ROIs.
-- ROI row No. 64 has the Comment `.` (coordinates 130021.8, 35243.5). It is most
-  likely ROI_6 (ROI_6 is otherwise missing). It is kept and labelled `ROI_6?`
-  in the scripts. This should be confirmed with the technician.
+- ROI row No. 64 (coordinates 130021.8, 35243.5) originally had the Comment `.`.
+  It was most likely ROI_6 (ROI_6 was otherwise missing), and the file now
+  names it `ROI_6` (edited 2026-12-15; the scripts' `ROI_6?` label for a `.`
+  comment no longer triggers). This should still be confirmed with the
+  technician.
 - The ROIs are 10 points spread 1.8-5.7 mm from the fiducial centroid, more and
   farther out than the four clustered ROIs of the earlier data sets. They were
   measured once, so there is no repeat of any ROI in this data set.
