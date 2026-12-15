@@ -9,11 +9,12 @@ have not been calibrated against real data. Do not rely on this tool for real
 dissections yet.
 
 HOW TO READ THIS FILE
-  Lines indented by 4 spaces are commands. Type or paste ONLY those lines
-  into the Terminal app, then press Return. Do not type the 4 leading spaces
-  (pasting them is harmless).
-  A line ending in a backslash (\) continues on the next line. You may also
-  join the lines into one long line and leave out the backslashes.
+  Lines indented by 4 spaces are commands. Copy ONLY those lines, paste them
+  into the Terminal app, then press Return. (Pasting the 4 leading spaces is
+  harmless.) Every command below is meant to work exactly as written when you
+  paste it, so do them in order and do not skip a step.
+  Each command is ONE line, so it can be pasted as is. (Long lines wrap on
+  screen; that is fine. Do not press Return in the middle of one.)
 
 
 -------------------------------------------------------------------------
@@ -38,12 +39,13 @@ lmd-register in your current folder, fails, and prints
 
 The commands exist ONLY inside the conda environment named
 "lmd-fiducial-matching". A fresh Terminal window does not have them. If you
-type them in a fresh window you get:
+type them in a fresh window you get this message (shown here with no
+indentation, because it is something you SEE, not something you type):
 
-    zsh: command not found: lmd-register
+zsh: command not found: lmd-register
 
 That is not a broken install. It means the environment is not switched on in
-that window. Fix it with the next command (it is also step 2 below).
+that window. Fix it with the "conda activate" command in step 2.
 
 
 -------------------------------------------------------------------------
@@ -75,9 +77,11 @@ Check that it worked:
 
 You should see text starting with "usage: lmd-register".
 
-Make your own copy of the settings file (from inside the repository folder):
-
-    cp config/qc_thresholds.example.yaml config.yaml
+The settings file the examples use, config/qc_thresholds.example.yaml, is
+already inside the repository, so there is nothing to copy for the examples
+below. (For real work, make your own copy to edit, from inside the repository
+folder:  cp config/qc_thresholds.example.yaml config.yaml  and pass
+--config config.yaml instead.)
 
 To get updates later, run "git pull" in the repository folder.
 
@@ -94,11 +98,14 @@ The start of your prompt should then show (lmd-fiducial-matching). If it
 shows (base) or nothing, the commands will not be found.
 
 You do not need to be in the repository folder to activate the environment,
-but the example commands below that use relative paths such as config.yaml
-or test_input_files/... do need your Terminal to be in the repository folder.
-To go there (adjust the path to where you cloned it):
+but the example commands below that use relative paths such as
+config/qc_thresholds.example.yaml or test_input_files/... do need your
+Terminal to be in the repository folder, the folder named
+LMD_correlative_fiducial_registration that "git clone" created in step 1.
+If you just did step 1 you are already there. Otherwise go there with
+(adjust the path to wherever you cloned it):
 
-    cd ~/Desktop/Programming/LMD_fiducial_matching
+    cd LMD_correlative_fiducial_registration
 
 If you cannot activate the environment, you can still run the tools by
 giving their full path. Use this in place of lmd-register or lmd-preview-qc:
@@ -115,18 +122,22 @@ giving their full path. Use this in place of lmd-register or lmd-preview-qc:
 
 The repository includes example files, so you can see the tool work before
 using your own. Make sure you are inside the repository folder and the
-environment is on (step 2), then run:
+environment is on (step 2), then paste this one line:
 
-    lmd-preview-qc \
-      --intended-fiducials test_input_files/generated_2/slidepos1_obj40_reference.txt \
-      --instrument test_input_files/generated_2/slidepos1_obj40_ground_truth.txt \
-      --instrument-type palmrobo \
-      --config config.yaml \
-      --output-dir example_preview
+    lmd-preview-qc --intended-fiducials test_input_files/generated_2/slidepos1_obj40_reference.txt --instrument test_input_files/generated_2/slidepos1_obj40_ground_truth.txt --instrument-type palmrobo --config config/qc_thresholds.example.yaml --output-dir example_preview
 
 It prints a QC report with "Overall Result: PASS" near the top, and creates a
 folder called example_preview containing preview_qc_report.md and
 preview_plots.pdf. You can delete that folder afterwards.
+
+Mode B (lmd-register) works on the example files too. Paste this one line:
+
+    lmd-register --lmd-fiducials test_input_files/generated_2/slidepos1_obj63_reference.txt --intended-fiducials test_input_files/generated_2/slidepos1_obj40_reference.txt --instrument test_input_files/generated_2/slidepos1_obj40_ground_truth.txt --instrument-type palmrobo --config config/qc_thresholds.example.yaml --output example_register/lmd_targets.txt
+
+It prints a QC report with "Overall Result: PASS" and creates a folder called
+example_register containing lmd_targets.txt (the LMD import file),
+lmd_targets_qc_report.md and lmd_targets_plots.pdf. You can delete that folder
+afterwards.
 
 
 -------------------------------------------------------------------------
@@ -171,22 +182,19 @@ WHEN: while the sample is still on the other microscope, before it goes back
 on the LMD. It checks that your fiducial measurements are good enough while
 you can still re-image. It does not make an LMD file.
 
-    lmd-preview-qc \
-      --intended-fiducials ~/my_slide/intended_fiducials.txt \
-      --instrument ~/my_slide/instrument.txt \
-      --instrument-type palmrobo \
-      --config config.yaml \
-      --output-dir ~/my_slide/preview
+    lmd-preview-qc --intended-fiducials ~/my_slide/intended_fiducials.txt --instrument ~/my_slide/instrument.txt --instrument-type palmrobo --config config/qc_thresholds.example.yaml --output-dir ~/my_slide/preview
 
-Replace the file names with yours. What each part means:
+Replace the file names with yours. (This line is a template: it only runs once
+you have put your own files at those paths. Use the one-line examples in step 3
+to try the tool with files that already exist.) What each part means:
 
   --intended-fiducials   Your intended (etched) fiducials file.
   --instrument           Your instrument file.
   --instrument-type      The format of the instrument file. Type "palmrobo"
                          exactly as shown.
-  --config               Your settings file from step 1. "config.yaml" works
-                         if your Terminal is in the repository folder;
-                         otherwise give its full path.
+  --config               The settings file. The path shown works when your
+                         Terminal is in the repository folder; otherwise give
+                         the full path to the file.
   --output-dir           A folder to save the QC report and plots in. It is
                          created for you.
 
@@ -203,15 +211,10 @@ WHEN: once the slide is back on the LMD and you have re-measured the
 fiducials. It converts your targets to LMD coordinates and writes the file
 you import into the LMD, but only if QC passes.
 
-    lmd-register \
-      --lmd-fiducials ~/my_slide/lmd_fiducials.txt \
-      --intended-fiducials ~/my_slide/intended_fiducials.txt \
-      --instrument ~/my_slide/instrument.txt \
-      --instrument-type palmrobo \
-      --config config.yaml \
-      --output ~/my_slide/lmd_targets.txt
+    lmd-register --lmd-fiducials ~/my_slide/lmd_fiducials.txt --intended-fiducials ~/my_slide/intended_fiducials.txt --instrument ~/my_slide/instrument.txt --instrument-type palmrobo --config config/qc_thresholds.example.yaml --output ~/my_slide/lmd_targets.txt
 
-Replace the file names with yours. What each part means:
+Replace the file names with yours. (Again a template: it needs your own files.)
+What each part means:
 
   --lmd-fiducials        Your LMD fiducials file (re-measured today).
   --intended-fiducials   Your intended (etched) fiducials file. The tool
@@ -220,7 +223,7 @@ Replace the file names with yours. What each part means:
   --instrument           Your instrument file.
   --instrument-type      The format of the instrument file. Type "palmrobo"
                          exactly as shown.
-  --config               Your settings file from step 1.
+  --config               The settings file (same as in Mode A).
   --output               The name of the new LMD file to create. The folder
                          is created if needed. The QC report and plots are
                          saved next to it, named lmd_targets_qc_report.md and
@@ -238,45 +241,46 @@ targets in micrometers (default 15).
 -------------------------------------------------------------------------
 
 zsh: command not found: lmd-register   (or lmd-preview-qc)
-    The environment is not switched on in this window. Run:
-        conda activate lmd-fiducial-matching
-    If that says the environment does not exist, or the command is still not
-    found, go to the repository folder and redo step 1:
-        pip install -e .
-    Or use the full-path form shown in step 2.
+  The environment is not switched on in this window. Run the
+  "conda activate lmd-fiducial-matching" line from step 2.
+  If that says the environment does not exist, or the command is still not
+  found, go to the repository folder and redo the "pip install -e ." line
+  of step 1. Or use the full-path form shown in step 2.
 
 python: can't open file '.../lmd-register': [Errno 2] No such file or directory
-    You typed the word "python" in front of the command. Do not. lmd-register
-    and lmd-preview-qc are not Python files in your folder; they are commands
-    that exist only inside the activated conda environment. Type just:
-        lmd-register --help
-    NOT:
-        python lmd-register --help
+  You typed the word "python" in front of the command. Do not. lmd-register
+  and lmd-preview-qc are not Python files in your folder; they are commands
+  that exist only inside the activated conda environment. Type just
+  "lmd-register --help" and NOT "python lmd-register --help".
 
 conda: command not found   (or "conda activate" does nothing useful)
-    conda itself is not set up for your shell. Run this once, then close and
-    reopen the Terminal window:
-        conda init zsh
+  conda itself is not set up for your shell. Run "conda init zsh" once, then
+  close and reopen the Terminal window.
 
 FileNotFoundError: ... No such file or directory
-    One of the paths you typed does not exist. The file name in the error is
-    the one that is wrong. Check spelling, or drag the file from Finder into
-    the Terminal to get its exact path. Relative paths such as config.yaml
-    are looked up in the folder your Terminal is currently in ("pwd" shows
-    it).
+  One of the paths you typed does not exist. The file name in the error is
+  the one that is wrong. Check spelling, or drag the file from Finder into
+        the Terminal to get its exact path. Relative paths such as
+        config/qc_thresholds.example.yaml or test_input_files/... are looked up
+        in the folder your Terminal is currently in ("pwd" shows it), so first
+        "cd" into the repository folder (see step 2).
 
 error: the following arguments are required: ...
-    You left out a required option. Compare your command with the examples.
+  You left out a required option. Compare your command with the examples.
 
 RuntimeError: QC checks failed
-    There is no override. If a QC check fails, the report says which one and
-    why, and no LMD file is written. That is the tool working as intended,
-    not a crash. Fix the cause (usually a bad fiducial measurement or the
-    wrong file) and run again.
+  There is no override. If a QC check fails, the report says which one and
+  why, and no LMD file is written. That is the tool working as intended,
+  not a crash. Fix the cause (usually a bad fiducial measurement or the
+  wrong file) and run again.
 
-A y/n question
-    The tool may ask, for example, if the fiducials match in a different
-    order than listed. Read it and answer; "n" stops the run.
+A question framed by rows of "=" signs
+  The tool sometimes stops to ask a y/n question, for example when one
+  target falls outside the area covered by the fiducials. The question is
+  shown between two rows of "=" signs and ends with ">>> Your answer
+  (y/n):". Read it and type y or n, then press Return. "n" stops the run.
+  (The order of the fiducials in your files does not matter; the tool
+  works that out itself and does not ask about it.)
 
 
 -------------------------------------------------------------------------
