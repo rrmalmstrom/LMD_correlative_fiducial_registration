@@ -22,6 +22,28 @@ import yaml
 from skimage.transform import AffineTransform
 
 # ---------------------------------------------------------------------------
+# Deliberate stops
+# ---------------------------------------------------------------------------
+
+
+class OperatorStop(RuntimeError):
+    """The operator answered "no" to a question, so the run ends on purpose.
+
+    This is NOT a failure or a crash: nothing went wrong. It is a
+    RuntimeError subclass so existing `except RuntimeError` callers and
+    tests keep working, but the command-line entry points catch it
+    specifically and end with one short, friendly line instead of a Python
+    traceback. `str(exc)` is that short line; `detail` carries the longer
+    explanation for logs and tests.
+    """
+
+    def __init__(self, message: str, detail: str = ""):
+        super().__init__(f"{message} {detail}".strip())
+        self.message = message
+        self.detail = detail
+
+
+# ---------------------------------------------------------------------------
 # 1.1 Core data types
 # ---------------------------------------------------------------------------
 
@@ -424,9 +446,10 @@ def resolve_out_of_bounds_targets(
 
     proceed = prompt_fn(f"{summary} Proceed? [y/N]")
     if not proceed:
-        raise RuntimeError(
-            f"Operator declined to proceed past {len(out_of_bounds_names)} "
-            f"out-of-bounds target(s). Aborting. ({summary})"
+        raise OperatorStop(
+            f"Stopped: you chose not to proceed past "
+            f"{len(out_of_bounds_names)} out-of-bounds target(s).",
+            detail=f"({summary})",
         )
 
     include = prompt_fn(
@@ -1129,9 +1152,10 @@ def compare_measured_vs_intended(
             f"using only the remaining {len(intended) - 1} fiducials? [y/N]"
         )
         if not confirmed:
-            raise RuntimeError(
-                "Operator declined to proceed with the missing-fiducial "
-                f"rescue (excluding '{excluded_name}'). Aborting."
+            raise OperatorStop(
+                "Stopped: you chose not to continue without fiducial "
+                f"'{excluded_name}'.",
+                detail="(Operator declined the missing-fiducial rescue.)",
             )
         missing_fiducial_excluded = excluded_index
         intended_for_fit = intended[:excluded_index] + intended[excluded_index + 1 :]

@@ -1043,3 +1043,102 @@ def test_interactive_prompt_parses_answers_and_separates_output(monkeypatch, cap
 
     monkeypatch.setattr("builtins.input", lambda p: "")
     assert _interactive_prompt("Continue?") is False
+
+
+# ---------------------------------------------------------------------------
+# Clean exits: expected ways a run ends early print ONE short message and exit
+# non-zero -- no Python traceback.
+# ---------------------------------------------------------------------------
+
+_D3 = Path(__file__).resolve().parent.parent / "test_input_files" / "refiducialcoordinates_3"
+_EXAMPLE_CONFIG = (
+    Path(__file__).resolve().parent.parent / "config" / "qc_thresholds.example.yaml"
+)
+
+
+def _data3_register_argv(tmp_path):
+    return [
+        "--lmd-fiducials", str(_D3 / "20261211_fiducial_measurement2.txt"),
+        "--intended-fiducials", str(_D3 / "20261211_fiducial_measurement1.txt"),
+        "--instrument", str(_D3 / "20261211_ROI_marks.txt"),
+        "--instrument-type", "palmrobo",
+        "--config", str(_EXAMPLE_CONFIG),
+        "--output", str(tmp_path / "out" / "lmd_targets.txt"),
+    ]  # fmt: skip
+
+
+def test_main_declining_out_of_bounds_exits_cleanly_without_traceback(
+    tmp_path, monkeypatch, capsys
+):
+    from lmd_fiducial_matching.cli import main
+
+    monkeypatch.setattr("builtins.input", lambda prompt: "n")
+    with pytest.raises(SystemExit) as exit_info:
+        main(_data3_register_argv(tmp_path))
+
+    assert exit_info.value.code == 1
+    err = capsys.readouterr().err
+    assert "Stopped: you chose not to proceed past 2 out-of-bounds target(s)" in err
+    assert "No LMD file was written" in err
+    assert "Traceback" not in err and "RuntimeError" not in err
+    assert not (tmp_path / "out" / "lmd_targets.txt").exists()
+
+
+def test_main_ctrl_c_and_closed_input_exit_cleanly(tmp_path, monkeypatch, capsys):
+    from lmd_fiducial_matching.cli import main
+
+    def _ctrl_c(prompt):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr("builtins.input", _ctrl_c)
+    with pytest.raises(SystemExit) as exit_info:
+        main(_data3_register_argv(tmp_path))
+    assert exit_info.value.code == 130
+    assert "Ctrl-C" in capsys.readouterr().err
+
+    def _eof(prompt):
+        raise EOFError
+
+    monkeypatch.setattr("builtins.input", _eof)
+    with pytest.raises(SystemExit) as exit_info:
+        main(_data3_register_argv(tmp_path))
+    assert exit_info.value.code == 1
+    err = capsys.readouterr().err
+    assert "no way to answer" in err and "Traceback" not in err
+
+
+def test_main_missing_input_file_exits_cleanly(tmp_path, capsys):
+    from lmd_fiducial_matching.cli import main
+
+    argv = _data3_register_argv(tmp_path)
+    argv[argv.index("--instrument") + 1] = str(tmp_path / "no_such_file.txt")
+    with pytest.raises(SystemExit) as exit_info:
+        main(argv)
+    assert exit_info.value.code == 1
+    err = capsys.readouterr().err
+    assert "could not find the file" in err and "no_such_file.txt" in err
+    assert "Traceback" not in err
+
+
+def test_preview_main_missing_config_exits_cleanly(tmp_path, capsys):
+    from lmd_fiducial_matching.cli import preview_main
+
+    with pytest.raises(SystemExit) as exit_info:
+        preview_main(
+            [
+                "--intended-fiducials", str(_D3 / "20261211_fiducial_measurement1.txt"),
+                "--instrument", str(_D3 / "20261211_ROI_marks.txt"),
+                "--instrument-type", "palmrobo",
+                "--config", str(tmp_path / "config.yaml"),
+                "--output-dir", str(tmp_path / "preview"),
+            ]
+        )  # fmt: skip
+    assert exit_info.value.code == 1
+    err = capsys.readouterr().err
+    assert "could not find the file" in err and "config.yaml" in err
+
+
+def test_operator_stop_is_still_a_runtime_error():
+    from lmd_fiducial_matching.core import OperatorStop
+
+    assert issubclass(OperatorStop, RuntimeError)

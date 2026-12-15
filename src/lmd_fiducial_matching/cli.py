@@ -39,6 +39,7 @@ from lmd_fiducial_matching.core import (
     fit_affine_transform,
     leave_one_out_cv,
     make_point_set,
+    OperatorStop,
     resolve_fiducial_correspondence,
     resolve_out_of_bounds_targets,
     split_fiducials_and_targets,
@@ -380,7 +381,7 @@ def run_registration(
         failing_messages = [
             c.message for c in qc_result.checks if c.severity == "fail" and not c.passed
         ]
-        raise RuntimeError(
+        raise QCFailed(
             "QC checks failed -- refusing to write output (no override "
             "exists for this tool, per its 'fail hard, fail fast' design "
             "principle). Failing check(s): " + " | ".join(failing_messages)
@@ -416,19 +417,73 @@ def run_registration(
     write_palmrobo(output_points, output_metadata, output_path)
 
 
+class QCFailed(RuntimeError):
+    """Raised by run_registration when a blocking QC check fails. A
+    RuntimeError subclass (existing callers/tests keep working); the
+    command-line entry point turns it into a short message, since the full
+    reason is already in the printed QC report."""
+
+
+def _exit_with(message: str, code: int = 1) -> None:
+    """Print a short, plain message (no traceback) and end the program."""
+    print(f"\n{message}\n", file=sys.stderr)
+    sys.exit(code)
+
+
+def _run_cli(func) -> None:
+    """Run a command-line entry point body and turn every EXPECTED way a run
+    can end early into one short plain message and a non-zero exit code,
+    instead of a Python traceback:
+
+    - the operator answering "no" to a question (a deliberate stop);
+    - a blocking QC check failing (the QC report already explains why);
+    - Ctrl-C, or input that is closed/missing when a question is asked;
+    - a missing input file.
+
+    Anything else is a genuine problem and still shows its full traceback.
+    """
+    try:
+        func()
+    except OperatorStop as stop:
+        _exit_with(f"{stop.message}\nNo LMD file was written. Nothing else to do.")
+    except QCFailed:
+        _exit_with(
+            "Stopped: QC failed, so no LMD file was written.\n"
+            "The QC report above (and the *_qc_report.md file next to your "
+            "output) says which check failed and why."
+        )
+    except KeyboardInterrupt:
+        _exit_with("Stopped: cancelled with Ctrl-C. No LMD file was written.", 130)
+    except EOFError:
+        _exit_with(
+            "Stopped: the tool asked a question but there was no way to "
+            "answer it (input is closed). Run it from an interactive "
+            "terminal.\nNo LMD file was written."
+        )
+    except FileNotFoundError as missing:
+        name = missing.filename if missing.filename else missing
+        _exit_with(
+            f"Stopped: could not find the file '{name}'.\n"
+            "Check the spelling of the path. Relative paths are looked up in "
+            "the folder your terminal is currently in (type pwd to see it)."
+        )
+
+
 def main(argv: list[str] | None = None) -> None:
     """Entry point for the `lmd-register` console script."""
     parser = build_arg_parser()
     args = parser.parse_args(argv)
 
-    run_registration(
-        lmd_fiducials_path=args.lmd_fiducials,
-        instrument_path=args.instrument,
-        instrument_type=args.instrument_type,
-        intended_fiducials_path=args.intended_fiducials,
-        config_path=args.config,
-        output_path=args.output,
-        target_radius=args.target_radius,
+    _run_cli(
+        lambda: run_registration(
+            lmd_fiducials_path=args.lmd_fiducials,
+            instrument_path=args.instrument,
+            instrument_type=args.instrument_type,
+            intended_fiducials_path=args.intended_fiducials,
+            config_path=args.config,
+            output_path=args.output,
+            target_radius=args.target_radius,
+        )
     )
 
 
@@ -666,17 +721,20 @@ def preview_main(argv: list[str] | None = None) -> None:
     parser = build_preview_arg_parser()
     args = parser.parse_args(argv)
 
-    report = run_preview_qc(
-        instrument_path=args.instrument,
-        instrument_type=args.instrument_type,
-        intended_fiducials_path=args.intended_fiducials,
-        config_path=args.config,
-        output_dir=args.output_dir,
-        target_radius=args.target_radius,
-    )
-    print(f"\n\n{_RULE}\n  QC REPORT\n{_RULE}\n")
-    print(report)
-    print(f"\n{_RULE}\n  END OF QC REPORT\n{_RULE}\n")
+    def _go() -> None:
+        report = run_preview_qc(
+            instrument_path=args.instrument,
+            instrument_type=args.instrument_type,
+            intended_fiducials_path=args.intended_fiducials,
+            config_path=args.config,
+            output_dir=args.output_dir,
+            target_radius=args.target_radius,
+        )
+        print(f"\n\n{_RULE}\n  QC REPORT\n{_RULE}\n")
+        print(report)
+        print(f"\n{_RULE}\n  END OF QC REPORT\n{_RULE}\n")
+
+    _run_cli(_go)
 
 
 if __name__ == "__main__":

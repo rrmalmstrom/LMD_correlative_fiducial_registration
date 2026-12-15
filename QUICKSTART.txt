@@ -185,8 +185,8 @@ PALMRobo export.
 
 Two rules for the instrument file:
 
-  - The first rows must be the fiducials, one for each fiducial in the LMD
-    fiducials file. Everything after them is treated as a target.
+  - The first rows must be the fiducials (one per fiducial in the LMD file).
+  - Everything after the fiducials is treated as a target.
   - Every row needs a unique name (the "Comment" column).
 
 File paths: give the full path to each file (for example
@@ -279,22 +279,27 @@ conda: command not found   (or "conda activate" does nothing useful)
   conda itself is not set up for your shell. Run "conda init zsh" once, then
   close and reopen the Terminal window.
 
-FileNotFoundError: ... No such file or directory
-  One of the paths you typed does not exist. The file name in the error is
+Stopped: could not find the file '...'
+  One of the paths you typed does not exist. The file name in the message is
   the one that is wrong. Check spelling, or drag the file from Finder into
-        the Terminal to get its exact path. Relative paths such as
-        config/qc_thresholds.example.yaml or test_input_files/... are looked up
-        in the folder your Terminal is currently in ("pwd" shows it), so first
-        "cd" into the repository folder (see step 2).
+  the Terminal to get its exact path. Relative paths such as
+  config/qc_thresholds.example.yaml or test_input_files/... are looked up
+  in the folder your Terminal is currently in ("pwd" shows it), so first
+  "cd" into the repository folder (see step 2).
 
 error: the following arguments are required: ...
   You left out a required option. Compare your command with the examples.
 
-RuntimeError: QC checks failed
-  There is no override. If a QC check fails, the report says which one and
-  why, and no LMD file is written. That is the tool working as intended,
-  not a crash. Fix the cause (usually a bad fiducial measurement or the
-  wrong file) and run again.
+Stopped: QC failed, so no LMD file was written.
+  There is no override. If a QC check fails, the report above the message
+  says which one and why, and no LMD file is written. That is the tool
+  working as intended, not a crash. Fix the cause (usually a bad fiducial
+  measurement or the wrong file) and run again.
+
+Stopped: you chose not to proceed ...   (or any other "Stopped: ..." line)
+  The tool asked a y/n question and you answered n (or pressed Ctrl-C). That
+  ends the run on purpose; no LMD file is written. Run the command again and
+  answer y if you do want to continue.
 
 A question framed by rows of "=" signs
   The tool sometimes stops to ask a y/n question, for example when one
