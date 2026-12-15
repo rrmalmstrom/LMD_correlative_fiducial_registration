@@ -12,6 +12,8 @@ from pathlib import Path
 import pytest
 
 from lmd_fiducial_matching.cli import (
+    _format_prompt,
+    _interactive_prompt,
     build_arg_parser,
     run_registration,
     run_preview_qc,
@@ -1015,3 +1017,29 @@ def test_run_preview_qc_terminal_summary_matches_returned_report(tmp_path, capsy
     captured = capsys.readouterr()
     report_text = (output_dir / "preview_qc_report.md").read_text()
     assert report_text.strip() in captured.out
+
+
+# ---------------------------------------------------------------------------
+# Terminal readability: every question is framed so it stands out.
+# ---------------------------------------------------------------------------
+
+
+def test_format_prompt_frames_question_with_blank_lines_and_rules():
+    text = _format_prompt("Is this OK?")
+    assert text.startswith("\n\n")
+    assert "=" * 40 in text
+    assert "QUESTION" in text
+    assert "Is this OK?" in text
+    assert text.rstrip(" ").endswith(">>> Your answer (y/n):")
+
+
+def test_interactive_prompt_parses_answers_and_separates_output(monkeypatch, capsys):
+    shown = []
+    monkeypatch.setattr("builtins.input", lambda p: shown.append(p) or "Yes")
+    assert _interactive_prompt("Continue?") is True
+    assert "Continue?" in shown[0]
+    # a blank line is printed after the answer so later output is separated
+    assert capsys.readouterr().out == "\n"
+
+    monkeypatch.setattr("builtins.input", lambda p: "")
+    assert _interactive_prompt("Continue?") is False

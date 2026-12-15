@@ -165,12 +165,36 @@ def build_arg_parser() -> argparse.ArgumentParser:
     return parser
 
 
+_RULE = "=" * 72
+
+
+def _format_prompt(message: str) -> str:
+    """Frame a question so it stands out from the surrounding output: blank
+    lines above and below, a heavy rule line top and bottom, and a clear
+    ">>>" marker on the line the operator types their answer on.
+    """
+    return (
+        f"\n\n{_RULE}\n"
+        f"  QUESTION -- your answer is needed\n"
+        f"{_RULE}\n\n"
+        f"{message}\n\n"
+        f"{_RULE}\n"
+        f">>> Your answer (y/n): "
+    )
+
+
 def _interactive_prompt(message: str) -> bool:
     """Ask the operator a real y/n question via stdin (plan Sections 1.5,
     2.6 -- this tool is only ever run interactively, no auto-confirm path
     exists anywhere).
+
+    The question is framed with blank lines and rule lines (see
+    `_format_prompt`) so it is easy to spot in the terminal; a blank line
+    is printed after the answer so the output that follows starts clearly
+    separated from it.
     """
-    answer = input(f"{message} ").strip().lower()
+    answer = input(_format_prompt(message)).strip().lower()
+    print()
     return answer in ("y", "yes")
 
 
@@ -348,7 +372,9 @@ def run_registration(
     )
     report_path = output_path.with_name(f"{output_path.stem}_qc_report.md")
     report_path.write_text(report_text)
+    print(f"\n\n{_RULE}\n  QC REPORT\n{_RULE}\n")
     print(report_text)
+    print(f"\n{_RULE}\n  END OF QC REPORT\n{_RULE}\n")
 
     if not qc_result.overall_passed:
         failing_messages = [
@@ -648,7 +674,9 @@ def preview_main(argv: list[str] | None = None) -> None:
         output_dir=args.output_dir,
         target_radius=args.target_radius,
     )
+    print(f"\n\n{_RULE}\n  QC REPORT\n{_RULE}\n")
     print(report)
+    print(f"\n{_RULE}\n  END OF QC REPORT\n{_RULE}\n")
 
 
 if __name__ == "__main__":

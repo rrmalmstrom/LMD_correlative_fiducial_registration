@@ -278,17 +278,15 @@ class ResolvedCorrespondence(NamedTuple):
     find_best_correspondence (1.4), kept for diagnostics/QC reporting.
 
     `warnings` collects every non-blocking warning message raised along
-    the way. Currently always empty: this tool is only ever run
-    interactively (no --assume-yes auto-proceed path exists, per the
-    project's "fail hard, fail fast, no overrides" design principle --
-    see PROGRESS.md), so there is no longer any non-blocking-warning
-    scenario in this function; everything serious enough to warn about is
-    instead an interactive confirmation (prompt_fn) or a hard failure
-    (raise). This field is kept (rather than removed) since it is plain
-    strings, not Python's `warnings` module, per plan Section 2.4 --
-    structured data a QC reporter can render, not console noise -- and
-    may be populated by a future non-blocking warning scenario elsewhere
-    in this function without changing its shape.
+    the way. Currently always empty: a correspondence that differs from the
+    file's row order is NOT a warning (fiducial order in the input files is
+    irrelevant, so it is resolved silently), and everything serious enough
+    to stop the run is a hard failure (raise). This field is kept (rather
+    than removed) since it is plain strings, not Python's `warnings`
+    module, per plan Section 2.4 -- structured data a QC reporter can
+    render, not console noise -- and may be populated by a future
+    non-blocking warning scenario in this function without changing its
+    shape.
     """
 
     resolved_candidates: list[Point]
@@ -305,15 +303,11 @@ def resolve_fiducial_correspondence(
     """Orchestrate the full correspondence resolution flow (plan Section
     1.2 steps 2-4 / item 1.5).
 
-    REVISED (see PROGRESS.md for the full discussion): this tool is only
-    ever run interactively, by a human operator, never as an unattended/
-    scripted batch job. There is therefore no `--assume-yes`/non-
-    interactive auto-confirm path anywhere in this tool -- every
-    confirmation always requires a real interactive answer via `prompt_fn`.
-    This is part of a broader, explicit "fail hard, fail fast, no
-    overrides" design principle governing the entire tool: nothing in
-    this pipeline is ever allowed to silently or semi-silently proceed
-    past a condition serious enough to warrant asking a human first.
+    REVISED: the order of the fiducials in the input files is NOT
+    important -- the tool is designed to work regardless of it. The
+    geometry search decides which candidate matches which reference
+    fiducial, and a different-from-file-order result is therefore resolved
+    silently, with no operator question.
 
     1. Run find_best_correspondence (1.4) to get the best/second-best
        assignment and residuals.
@@ -322,16 +316,12 @@ def resolve_fiducial_correspondence(
        noise data needed).
     3. If margin <= threshold: HARD FAIL (raise RuntimeError) -- the
        correspondence is genuinely ambiguous; refuse to proceed.
-    4. If best_assignment != naive positional order (0, 1, ..., n-1) but
-       passes the margin gate: call prompt_fn(message) -> bool for an
-       interactive y/n confirmation. `prompt_fn` is REQUIRED -- raises
-       ValueError immediately if it is None (never silently guess yes or
-       no, since a wrong fiducial correspondence has real physical
-       consequences). If prompt_fn returns False, raise RuntimeError
-       (operator declined; abort). If True, proceed silently (the
-       operator's explicit confirmation is itself the record; no extra
-       warning needed).
-    5. Otherwise (agrees with positional order): proceed silently.
+    4. Otherwise proceed, reordering the candidates to line up with the
+       reference, whatever order the file listed them in.
+
+    `prompt_fn` is accepted but no longer used here (kept so existing
+    callers that still pass it keep working); other gates in the tool
+    (missing fiducial, out-of-bounds targets) still use their own prompts.
 
     Returns a ResolvedCorrespondence with candidate_points reordered to
     align with reference_points.
@@ -354,34 +344,6 @@ def resolve_fiducial_correspondence(
         )
 
     warnings: list[str] = []
-    n = len(candidate_points)
-    naive_order = tuple(range(n))
-
-    if correspondence.best_assignment != naive_order:
-        message = (
-            "Best fiducial correspondence "
-            f"{correspondence.best_assignment} disagrees with the naive "
-            f"positional order {naive_order}, though it passes the "
-            f"decisiveness margin threshold (margin={correspondence.margin:.6g} "
-            f"> threshold={threshold:.6g})."
-        )
-        if prompt_fn is None:
-            raise ValueError(
-                "resolve_fiducial_correspondence needs to ask the "
-                "operator to confirm a non-positional-order "
-                "correspondence, but no prompt_fn was provided. This tool "
-                "is only ever run interactively -- pass a prompt_fn "
-                "callable (message: str) -> bool that asks a real human "
-                "for a y/n answer."
-            )
-        confirmed = prompt_fn(
-            f"{message} Continue using this inferred correspondence? [y/N]"
-        )
-        if not confirmed:
-            raise RuntimeError(
-                "Operator declined to confirm the non-positional-order "
-                f"fiducial correspondence. Aborting. ({message})"
-            )
 
     resolved_candidates = [candidate_points[j] for j in correspondence.best_assignment]
 

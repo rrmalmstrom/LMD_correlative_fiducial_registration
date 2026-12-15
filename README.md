@@ -54,8 +54,9 @@ Key behaviours:
   instrument file are taken as fiducial candidates (where `N` is the number
   of rows in the LMD fiducial file), but a brute-force search verifies which
   candidate matches which reference fiducial, and refuses to proceed if the
-  best match is not decisively better than the runner-up. If the best match
-  differs from the positional order, the operator must confirm it.
+  best match is not decisively better than the runner-up. The order of the
+  fiducials in the files does not matter: if the best match differs from the
+  file's row order, it is used silently.
 - **Fiducials are always PALMRobo files.** `--lmd-fiducials` and
   `--intended-fiducials` are always exported from the LMD itself and parsed
   as PALMRobo. `--instrument-type` applies only to `--instrument`.
@@ -161,16 +162,20 @@ Outputs, written next to `--output` (for `--output lmd_targets.txt`):
   there are no targets).
 
 Interactive prompts you may see (always a real y/n answer, never
-auto-confirmed):
+auto-confirmed). Each one is framed by a row of `=` signs and blank lines so
+it stands out from the rest of the output:
 
-1. The best fiducial correspondence differs from the file's positional order.
-2. Fewer fiducials were measured than were etched, and one specific fiducial
+1. Fewer fiducials were measured than were etched, and one specific fiducial
    was decisively identified as missing: continue with the remaining ones?
-3. One or more transformed targets fall outside the expanded fiducial hull:
+2. One or more transformed targets fall outside the expanded fiducial hull:
    proceed at all? If yes, include them in the output? (default: exclude;
    excluded targets are omitted from the output entirely.)
 
-Declining prompt 1, prompt 2, or the first question of prompt 3 stops the run.
+Declining prompt 1 or the first question of prompt 2 stops the run.
+
+The order of the fiducials in your files does not matter, so there is no
+question about it: the tool matches them by geometry and refuses to continue
+only if the match is ambiguous.
 
 ### Early preview checkpoint — `lmd-preview-qc`
 

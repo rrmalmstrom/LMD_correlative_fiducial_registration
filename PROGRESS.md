@@ -3927,3 +3927,25 @@ of the above. NEXT: Phase 2, starting with item 2.1 (YAML config module))
   numbers. Suggested follow-ups (not done): randomised-order repeat picks of fiducials
   and ROIs, at least one remount, a second operator or instrument, and ROIs near and
   beyond the fiducial footprint.
+- **2026-12-15 -- removed the "non-positional fiducial order" y/n prompt; framed all
+  remaining prompts and the QC report in the terminal; replaced QUICKSTART.md with
+  QUICKSTART.txt.** (1) User direction: the order of the fiducials in the input files
+  is not important and the tool is designed to work regardless of it, so asking the
+  operator to confirm a best correspondence that differs from file row order was just
+  noise (it fired on real data set 3, `(3, 2, 1, 0, 4)` vs `(0, 1, 2, 3, 4)`, margin
+  233 vs threshold 117). `resolve_fiducial_correspondence` now proceeds silently
+  whenever the decisiveness margin passes, reordering the candidates to match the
+  reference; an ambiguous margin is still a hard fail. `prompt_fn` is still accepted
+  (so existing callers and the analysis scripts keep working) but is unused there. The
+  other two interactive gates (missing fiducial, out-of-bounds targets) are unchanged.
+  Plan Sections 1.2 and 1.5 and the README were updated; the three prompt tests in
+  `tests/test_core.py` were replaced with two reordered-input tests (silent, and works
+  with `prompt_fn=None`). (2) Terminal readability: every question is now framed with
+  blank lines, `=` rule lines, a "QUESTION" heading and a `>>> Your answer (y/n):`
+  marker (`_format_prompt` in `cli.py`), a blank line follows the answer, and the
+  printed QC report is bracketed by "QC REPORT" / "END OF QC REPORT" rules. (3)
+  `lmd-register` now creates the `--output` folder if missing (it crashed with
+  FileNotFoundError writing the plots PDF). (4) One quickstart only, plain text, no
+  markdown: `QUICKSTART.txt` (explains that `lmd-register`/`lmd-preview-qc` exist only
+  inside the activated conda env and must not be prefixed with `python`; conda only,
+  no mamba). Full suite: 340 passed.
