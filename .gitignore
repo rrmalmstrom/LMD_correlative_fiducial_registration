@@ -24,6 +24,7 @@ test_input_files/generated_qc_runs/
 # Output of lmd-register runs on test_input_files/refiducialcoordinates_3/
 # (LMD import file, QC report, plots PDF) -- generated, never committed.
 test_input_files/set3_output/
+test_input_files/set3_output_2/
 
 # Personal copy of the QC config made by following QUICKSTART.txt
 # (cp config/qc_thresholds.example.yaml config.yaml) -- never committed.
