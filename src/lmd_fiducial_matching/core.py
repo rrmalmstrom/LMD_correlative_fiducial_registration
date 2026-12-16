@@ -166,6 +166,58 @@ def output_names(folder, barcode: str | None, mode: str) -> OutputNames:
     )
 
 
+def existing_outputs(names: OutputNames) -> list[Path]:
+    """The output paths from `names` that already exist (a file, or anything
+    else sitting at that name). An empty list means nothing from an earlier run
+    is in the way. Only the names this run would write are looked at; files of
+    other barcodes and unrelated files are never part of the answer.
+    """
+    candidates = [names.lmd_file, names.report, names.plots]
+    return [p for p in candidates if p is not None and (p.exists() or p.is_symlink())]
+
+
+def confirm_overwrite(names: OutputNames, prompt_fn) -> None:
+    """Ask before replacing the results of an earlier run; delete them on yes.
+
+    If nothing exists at the output names, nothing is asked. Otherwise ONE
+    question lists the files. Only an explicit yes continues, and at that point
+    the old files are DELETED, so a new FAIL report can never sit next to an old
+    PASS LMD file. A no (or a blank answer, which the prompt turns into no)
+    raises OperatorStop and nothing is touched. There is no default and no
+    skipping: without a `prompt_fn` this is an error. Something that is not a
+    plain file (a folder) is never deleted: the run stops instead.
+    """
+    present = existing_outputs(names)
+    if not present:
+        return
+    if prompt_fn is None:
+        raise ValueError(
+            "confirm_overwrite needs to ask the operator before replacing "
+            "earlier results, but no prompt_fn was provided."
+        )
+    not_files = [p for p in present if not (p.is_file() or p.is_symlink())]
+    if not_files:
+        raise OperatorStop(
+            "Stopped: "
+            + ", ".join(f"'{p}'" for p in not_files)
+            + " is a folder, not a file from an earlier run, so it will not be "
+            "replaced or deleted. Choose another output folder.",
+        )
+    listing = "\n".join(f"  - {p.name}" for p in present)
+    folder = present[0].parent
+    confirmed = prompt_fn(
+        f"Results from an earlier run already exist in {folder}:\n{listing}\n"
+        "Overwrite them? The old files will be deleted. [y/N]"
+    )
+    if not confirmed:
+        raise OperatorStop(
+            "Stopped: you chose not to overwrite the earlier results. "
+            "Nothing was changed.",
+        )
+    for path in present:
+        path.unlink()
+
+
 class BarcodeProblem(ValueError):
     """The barcode is missing, unsafe, contradictory, or not in a file name.
 

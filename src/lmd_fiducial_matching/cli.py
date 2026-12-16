@@ -39,12 +39,14 @@ from lmd_fiducial_matching.config import (
 from lmd_fiducial_matching.core import (
     BarcodeProblem,
     OutputFolderProblem,
+    OutputNames,
     apply_transform,
     output_names,
     prepare_output_folder,
     check_barcode_in_filenames,
     check_barcode_is_safe,
     compare_measured_vs_intended,
+    confirm_overwrite,
     compute_residuals,
     determine_fiducial_count,
     fit_affine_transform,
@@ -437,6 +439,21 @@ def run_registration(
     if output_dir is not None:
         output_dir = prepare_output_folder(output_dir)
         print(f"Output folder: {output_dir}")
+        names = output_names(
+            output_dir, None if ignore_barcode else barcode, "register"
+        )
+    else:
+        output_path = Path(output_path)
+        names = OutputNames(
+            lmd_file=output_path,
+            report=output_path.with_name(f"{output_path.stem}_qc_report.md"),
+            plots=output_path.with_name(f"{output_path.stem}_plots.pdf"),
+        )
+
+    # Earlier results at these names? Ask BEFORE any work; only a yes continues,
+    # and then the old files are deleted so a new FAIL report can never sit next
+    # to an old PASS LMD file.
+    confirm_overwrite(names, prompt_fn)
 
     # config_path=None means "use the settings file shipped with the tool"; an
     # explicit path is used as given and is NEVER replaced by the shipped file
@@ -521,17 +538,9 @@ def run_registration(
     # or failed -- the report's whole purpose is explaining WHY a run
     # failed, so it must exist even when the final LMD output file is
     # withheld below.
-    if output_dir is not None:
-        names = output_names(
-            output_dir, None if ignore_barcode else barcode, "register"
-        )
-        output_path = names.lmd_file
-        plots_pdf_path = names.plots
-        report_path = names.report
-    else:
-        output_path = Path(output_path)
-        plots_pdf_path = output_path.with_name(f"{output_path.stem}_plots.pdf")
-        report_path = output_path.with_name(f"{output_path.stem}_qc_report.md")
+    output_path = names.lmd_file
+    plots_pdf_path = names.plots
+    report_path = names.report
     output_path.parent.mkdir(parents=True, exist_ok=True)
     save_qc_plots_pdf(
         lmd_fiducials=lmd_fiducials,
@@ -816,6 +825,8 @@ def run_preview_qc(
 
     output_dir = prepare_output_folder(output_dir)
     print(f"Output folder: {output_dir}")
+    names = output_names(output_dir, None if ignore_barcode else barcode, "preview")
+    confirm_overwrite(names, prompt_fn)
 
     # None = the shipped settings file; an explicit path never falls back.
     config = load_config(shipped_config_path() if config_path is None else config_path)
@@ -871,7 +882,6 @@ def run_preview_qc(
         },
     )
 
-    names = output_names(output_dir, None if ignore_barcode else barcode, "preview")
     plots_pdf_path = names.plots
     save_qc_plots_pdf(
         lmd_fiducials=intended_fiducials,
