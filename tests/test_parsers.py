@@ -32,7 +32,7 @@ from lmd_fiducial_matching.parsers import (
 
 FIXTURES_DIR = Path(__file__).parent / "fixtures"
 REAL_SAMPLE_PATH = (
-    Path(__file__).parent.parent / "simplifed_PALM_import:export_format.txt"
+    Path(__file__).parent.parent / "simplified_PALM_import_export_format.txt"
 )
 
 

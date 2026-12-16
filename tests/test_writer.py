@@ -6,7 +6,7 @@ Covers: round-tripping a written file back through parse_palmrobo,
 structural compliance with the corrected PALMRobo format spec (Section
 1.5) -- header block, column header row, two-line elements, no footer --
 a DIRECT line-by-line structural comparison against the real,
-authoritative sample file `simplifed_PALM_import:export_format.txt`
+authoritative sample file `simplified_PALM_import_export_format.txt`
 (per explicit user direction), and the full metadata pass-through design:
 fiducial rows in the output carry EVERY column verbatim from that same
 fiducial's row in the LMD fiducial file (matched by identity/order,
@@ -33,7 +33,7 @@ from lmd_fiducial_matching.parsers import (
 from lmd_fiducial_matching.writer import write_palmrobo
 
 REPO_ROOT = Path(__file__).parent.parent
-REAL_SAMPLE_PATH = REPO_ROOT / "simplifed_PALM_import:export_format.txt"
+REAL_SAMPLE_PATH = REPO_ROOT / "simplified_PALM_import_export_format.txt"
 
 
 def _sample_points() -> list[Point]:
@@ -721,7 +721,7 @@ def test_write_palmrobo_still_accepts_plain_ascii_text_with_tabs_free_names(tmp_
 def test_write_palmrobo_matches_real_sample_file_structure_exactly(tmp_path):
     """Write the SAME 9 points (names + coordinates) AND the SAME real
     per-row metadata that appear in the real, authoritative sample file
-    `simplifed_PALM_import:export_format.txt` (since this is now a FULL
+    `simplified_PALM_import_export_format.txt` (since this is now a FULL
     pass-through design, every column -- not just Z -- should match
     exactly), then compare the written output against that real file for
     every structurally-meaningful element: the literal first line, the

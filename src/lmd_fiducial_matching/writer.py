@@ -6,7 +6,7 @@ intended locations.
 
 See plans/LMD_fiducial_matching_development_plan.md Section 2.5, and the
 authoritative real sample file
-`simplifed_PALM_import:export_format.txt` (Section 1.5's format spec),
+`simplified_PALM_import_export_format.txt` (Section 1.5's format spec),
 which this writer reproduces structurally exactly: the same header block,
 the same tab-separated column header row, the same two-physical-line
 element layout (main data row + "."-prefixed coordinate row) separated by

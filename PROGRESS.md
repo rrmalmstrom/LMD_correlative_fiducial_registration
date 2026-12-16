@@ -101,7 +101,7 @@ future resumption of work:
   against any real target.
 - **Real fiducial constellation geometry**: all tests (including every
   test added this session) use the REAL m0-m4 pixel coordinates from
-  `simplifed_PALM_import:export_format.txt`, but this is still only a
+  `simplified_PALM_import_export_format.txt`, but this is still only a
   SAMPLE etched layout, not necessarily the final production constellation
   design -- confirm the final physical design before relying on any
   margin/threshold numbers computed from it (e.g. the specific
@@ -214,7 +214,7 @@ remember from the plan for the rest of Phase 2:
 - PALMRobo format is tab-delimited, TWO physical lines per element (main
   data row + `.`-prefixed coordinate row `.\t{x},{y}`), name comes from
   the `Comment` column (11th column, 0-indexed 10), NO footer section.
-  Real sample file: `simplifed_PALM_import:export_format.txt` in repo
+  Real sample file: `simplified_PALM_import_export_format.txt` in repo
   root (note: there's also an OBSOLETE old sample
   `simplified_LMD_element_list_file.csv` — do NOT use that format, it's
   superseded, see plan Section "Source material").
@@ -474,7 +474,7 @@ of the above. NEXT: Phase 2, starting with item 2.1 (YAML config module))
       (11/11 in tests/test_writer.py). `write_palmrobo(points, path,
       encoding="utf-8")` in `writer.py`: reproduces the exact structure of
       the real, authoritative sample file
-      `simplifed_PALM_import:export_format.txt` -- same header block
+      `simplified_PALM_import_export_format.txt` -- same header block
       (`PALMRobo Elements`, `Version:`, `Date, Time :` with a dummy
       timestamp, blank line, `MICROMETER`, `Elements :`, blank line), same
       literal tab-separated column header row, then for each point: a
@@ -493,7 +493,7 @@ of the above. NEXT: Phase 2, starting with item 2.1 (YAML config module))
       way. **Per explicit user direction**, added a dedicated test
       (`test_write_palmrobo_matches_real_sample_file_structure_exactly`)
       that round-trips the REAL sample file's own 9 points (parsed
-      directly from `simplifed_PALM_import:export_format.txt` via the
+      directly from `simplified_PALM_import_export_format.txt` via the
       already-verified `parse_palmrobo`, not a second hand-copied fixture)
       through `write_palmrobo` and verifies: the literal first line, the
       exact column header row, matching per-element Comment/coordinate
@@ -1196,7 +1196,7 @@ of the above. NEXT: Phase 2, starting with item 2.1 (YAML config module))
   m0-m4 geometry.** Per user direction, `_CONSTELLATION_5PT` in
   `tests/test_core.py` (used by the 1.8 LOO-CV tests, and now also by 1.3's
   shape-check tests) now uses the ACTUAL 5 fiducial coordinates from
-  `simplifed_PALM_import:export_format.txt` (`m0_40X_cross_center` through
+  `simplified_PALM_import_export_format.txt` (`m0_40X_cross_center` through
   `m4_40X_cross_center`; the `ROI_*` rows in that file are targets, not
   fiducials) instead of a synthetic placeholder layout. Units are copied
   verbatim (µm in the real file) -- no units tracking happens anywhere in

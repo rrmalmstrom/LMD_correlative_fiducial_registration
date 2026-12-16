@@ -374,7 +374,7 @@ def test_apply_transform_empty_list_returns_empty_list():
 
 
 # Real fiducial constellation geometry, taken directly from the 5 named
-# fiducial points in simplifed_PALM_import:export_format.txt (the
+# fiducial points in simplified_PALM_import_export_format.txt (the
 # authoritative PALMRobo sample, Section 1.5 of the plan): m0_40X_cross_center
 # through m4_40X_cross_center (the ROI_* rows in that file are targets, not
 # fiducials). Coordinates are copied verbatim (units are µm in the real

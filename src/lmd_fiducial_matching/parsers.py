@@ -25,7 +25,7 @@ logger = logging.getLogger(__name__)
 # ---------------------------------------------------------------------------
 #
 # Format spec (plan Section 1.5, the CORRECTED/authoritative sample --
-# simplifed_PALM_import:export_format.txt):
+# simplified_PALM_import_export_format.txt):
 #   - Tab-separated (\t), not comma/semicolon.
 #   - Header block (lines 1-7): literal "PALMRobo Elements", a "Version:"
 #     line, a "Date, Time :" line, a blank line, "MICROMETER", an

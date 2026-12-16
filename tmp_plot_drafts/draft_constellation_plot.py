@@ -44,7 +44,7 @@ OUT_DIR = Path(__file__).parent
 
 # Real m0-m4 fiducial geometry (LMD frame, micrometers) -- the same
 # reference constellation used throughout the test suite, taken directly
-# from simplifed_PALM_import:export_format.txt.
+# from simplified_PALM_import_export_format.txt.
 _NAMES = ["m0", "m1", "m2", "m3", "m4"]
 _LMD_XY = np.array(
     [
