@@ -194,6 +194,19 @@ def ensure_utf8_console_output() -> None:
 _RULE = "=" * 72
 
 
+def print_qc_report(report_text: str) -> None:
+    """Show the QC report between a heading and a closing banner.
+
+    The ONE place the report banners are produced: both entry points use it, so
+    the text an operator sees cannot differ between `lmd-register` and
+    `lmd-preview-qc`, and an interface that captures output (session.py) shows
+    exactly what the terminal would.
+    """
+    print(f"\n\n{_RULE}\n  QC REPORT\n{_RULE}\n")
+    print(report_text)
+    print(f"\n{_RULE}\n  END OF QC REPORT\n{_RULE}\n")
+
+
 def _format_prompt(message: str) -> str:
     """Frame a question so it stands out from the surrounding output: blank
     lines above and below, a heavy rule line top and bottom, and a clear
@@ -407,9 +420,7 @@ def run_registration(
     # Explicit UTF-8: the report contains a micro sign, and the file must read
     # the same on every machine, not in the OS's default code page.
     report_path.write_text(report_text, encoding="utf-8")
-    print(f"\n\n{_RULE}\n  QC REPORT\n{_RULE}\n")
-    print(report_text)
-    print(f"\n{_RULE}\n  END OF QC REPORT\n{_RULE}\n")
+    print_qc_report(report_text)
 
     if not qc_result.overall_passed:
         failing_messages = [
@@ -754,9 +765,7 @@ def preview_main(argv: list[str] | None = None) -> None:
             output_dir=args.output_dir,
             target_radius=args.target_radius,
         )
-        print(f"\n\n{_RULE}\n  QC REPORT\n{_RULE}\n")
-        print(report)
-        print(f"\n{_RULE}\n  END OF QC REPORT\n{_RULE}\n")
+        print_qc_report(report)
 
     _run_cli(_go)
 
