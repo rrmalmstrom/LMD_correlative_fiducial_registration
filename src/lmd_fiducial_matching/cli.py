@@ -38,8 +38,10 @@ from lmd_fiducial_matching.config import (
 )
 from lmd_fiducial_matching.core import (
     BarcodeProblem,
+    OutputFolderProblem,
     apply_transform,
     output_names,
+    prepare_output_folder,
     check_barcode_in_filenames,
     check_barcode_is_safe,
     compare_measured_vs_intended,
@@ -429,6 +431,13 @@ def run_registration(
         required=True,
     )
 
+    # A folder typed by the operator is checked, created and announced right
+    # away (before any other work), so an unusable folder stops the run now,
+    # not after the long calculation.
+    if output_dir is not None:
+        output_dir = prepare_output_folder(output_dir)
+        print(f"Output folder: {output_dir}")
+
     # config_path=None means "use the settings file shipped with the tool"; an
     # explicit path is used as given and is NEVER replaced by the shipped file
     # (a mistyped path must fail, not fall back silently).
@@ -622,6 +631,7 @@ def _run_cli(func) -> None:
         OperatorStop,
         QCFailed,
         BarcodeProblem,
+        OutputFolderProblem,
         KeyboardInterrupt,
         EOFError,
         FileNotFoundError,
@@ -804,8 +814,8 @@ def run_preview_qc(
         required=False,
     )
 
-    output_dir = Path(output_dir)
-    output_dir.mkdir(parents=True, exist_ok=True)
+    output_dir = prepare_output_folder(output_dir)
+    print(f"Output folder: {output_dir}")
 
     # None = the shipped settings file; an explicit path never falls back.
     config = load_config(shipped_config_path() if config_path is None else config_path)

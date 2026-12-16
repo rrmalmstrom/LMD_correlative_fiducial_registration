@@ -43,6 +43,82 @@ class OperatorStop(RuntimeError):
         self.detail = detail
 
 
+class OutputFolderProblem(ValueError):
+    """The output folder the operator typed cannot be used (empty, a file,
+    cannot be created, cannot be written to, odd characters).
+
+    Still a ValueError, so existing callers keep working; the entry points turn
+    it into one short "Stopped: ..." message instead of a traceback."""
+
+
+MAX_OUTPUT_FOLDER_LENGTH = 1024
+
+
+def prepare_output_folder(typed) -> Path:
+    """Check the output folder the operator typed, create it if missing, and
+    return its full absolute path. Raises OutputFolderProblem, with a message
+    that names the path, for anything that cannot work.
+
+    This is outside input, so it is checked at the very START of a run before
+    any other work: it must be text; not empty; free of control characters
+    (NUL, line breaks); not absurdly long; a leading "~" means the home folder;
+    a relative path is made absolute from the current folder (the caller prints
+    the result so the operator sees where files will go); an existing FILE is
+    refused; a missing folder is created with its parents. Finally a small
+    probe file with a unique name is written and removed, which proves the
+    folder is really writable (a read-only folder fails here, before the long
+    calculation, not after). Existing files in the folder are never touched.
+    """
+    import os
+    import tempfile
+
+    if not isinstance(typed, str):
+        raise OutputFolderProblem(
+            f"Output folder must be text, but got {type(typed).__name__} ({typed!r})."
+        )
+    text = typed.strip()
+    if not text:
+        raise OutputFolderProblem(
+            "Output folder is empty. Type the folder where the results should go."
+        )
+    if len(text) > MAX_OUTPUT_FOLDER_LENGTH:
+        raise OutputFolderProblem(
+            f"Output folder path is too long ({len(text)} characters; the limit "
+            f"is {MAX_OUTPUT_FOLDER_LENGTH})."
+        )
+    bad = sorted({ch for ch in text if ord(ch) < 32 or ord(ch) == 127})
+    if bad:
+        shown = " ".join(f"U+{ord(ch):04X}" for ch in bad)
+        raise OutputFolderProblem(
+            f"Output folder contains a character that is not allowed ({shown}). "
+            "Check what was typed or pasted."
+        )
+
+    path = Path(os.path.expanduser(text)).resolve()
+
+    if path.exists() and not path.is_dir():
+        raise OutputFolderProblem(
+            f"Output folder '{path}' is a file, not a folder. Choose a folder."
+        )
+    try:
+        path.mkdir(parents=True, exist_ok=True)
+    except OSError as error:
+        raise OutputFolderProblem(
+            f"Could not create the output folder '{path}': {error.strerror or error}."
+        ) from error
+
+    try:
+        handle, probe_name = tempfile.mkstemp(prefix=".lmd_write_test_", dir=str(path))
+        os.close(handle)
+        os.remove(probe_name)
+    except OSError as error:
+        raise OutputFolderProblem(
+            f"Cannot write to the output folder '{path}': "
+            f"{error.strerror or error}. Choose a folder you can write to."
+        ) from error
+    return path
+
+
 class OutputNames(NamedTuple):
     """The three output file paths for one run. `lmd_file` is None in preview
     mode, which never writes an LMD import file."""

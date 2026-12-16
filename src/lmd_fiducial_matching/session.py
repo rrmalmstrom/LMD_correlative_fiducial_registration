@@ -38,7 +38,11 @@ import io
 import logging
 from typing import Callable, NamedTuple
 
-from lmd_fiducial_matching.core import BarcodeProblem, OperatorStop
+from lmd_fiducial_matching.core import (
+    BarcodeProblem,
+    OperatorStop,
+    OutputFolderProblem,
+)
 
 
 class QCFailed(RuntimeError):
@@ -87,7 +91,7 @@ def stop_message(exception: BaseException) -> tuple[str, int] | None:
             "output) says which check failed and why.",
             1,
         )
-    if isinstance(exception, BarcodeProblem):
+    if isinstance(exception, (BarcodeProblem, OutputFolderProblem)):
         return (f"Stopped: {exception}", 1)
     if isinstance(exception, KeyboardInterrupt):
         return ("Stopped: cancelled with Ctrl-C. No LMD file was written.", 130)
@@ -151,6 +155,7 @@ def run_captured(body: Callable[[], None]) -> RunOutput:
                 OperatorStop,
                 QCFailed,
                 BarcodeProblem,
+                OutputFolderProblem,
                 KeyboardInterrupt,
                 EOFError,
                 FileNotFoundError,
