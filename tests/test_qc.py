@@ -1332,13 +1332,24 @@ def test_run_qc_checks_accuracy_estimate_has_both_keys():
 
 
 def test_run_qc_checks_blocks_overall_on_any_failing_check():
-    """A deliberately-too-strict residual_rms_threshold (0.0) must cause
+    """A residual_rms_threshold far below the fit's real residual must cause
     check_residuals to fail, which must set overall_passed=False.
+
+    The fit is made GENUINELY imperfect (one fiducial shifted by 30 units) and
+    the threshold is a small positive number well below the resulting RMS.
+    An earlier version used threshold 0.0 against a perfect self-fit, whose RMS
+    is zero up to floating-point noise: whether `rms > 0.0` was true depended on
+    the last digit and differed between macOS and Linux (CI caught this). Here
+    the RMS is of order 10 against a threshold of 1e-6, so the outcome does not
+    depend on rounding on any platform.
     """
-    strict_config = {**_FULL_CONFIG, "residual_rms_threshold": 0.0}
-    transform = fit_affine_transform(_INTENDED, _INTENDED)
+    strict_config = {**_FULL_CONFIG, "residual_rms_threshold": 1e-6}
+    shifted = [
+        p._replace(x=p.x + 30.0) if i == 2 else p for i, p in enumerate(_INTENDED)
+    ]
+    transform = fit_affine_transform(shifted, _INTENDED)
     result = run_qc_checks(
-        resolved_candidates=_INTENDED,
+        resolved_candidates=shifted,
         lmd_fiducials=_INTENDED,
         transform=transform,
         transformed_targets=_clean_targets(),
@@ -1348,6 +1359,10 @@ def test_run_qc_checks_blocks_overall_on_any_failing_check():
         measured_vs_intended_result=_clean_comparison_result(),
     )
     assert result.overall_passed is False
+    residual_check = result.checks[0]
+    assert residual_check.severity == "fail"
+    assert residual_check.passed is False
+    assert residual_check.details["rms"] > 1.0  # real residual, not rounding noise
 
 
 def test_run_qc_checks_unexpected_flip_blocks_overall():

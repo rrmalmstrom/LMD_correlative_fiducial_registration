@@ -1283,14 +1283,16 @@ def test_identify_missing_fiducial_ambiguous_case_not_identified():
     real best-vs-second-best margin when fiducial 0 is truly missing comes
     out at ~0.1205, essentially equal to the worst-case pairwise
     leave-one-out similarity (~0.1205) computed from the intended geometry
-    alone -- i.e. the margin barely exceeds, or at a stricter
-    margin_fraction=1.0 fails to exceed, that pure-geometry baseline. Using
-    margin_fraction=1.0 (stricter than the 0.5 default) makes this
-    genuinely-close-but-not-floating-point-noise case correctly register
-    as NOT decisive, avoiding the numerical instability of relying on an
-    exactly-symmetric test layout (where both the margin and the threshold
-    collapse to float-precision noise, making pass/fail essentially random
-    rounding-error luck rather than a meaningful assertion).
+    alone. The margin is therefore only as large as that pure-geometry
+    baseline, never meaningfully larger.
+
+    margin_fraction=2.0 is used (not 1.0). At exactly 1.0 the margin and the
+    threshold agree to ~16 digits (they differ by ~6.5e-16), so whether
+    margin <= threshold held was decided by floating-point rounding, and it
+    came out differently on macOS and on Linux (CI caught this). With 2.0 the
+    threshold is ~0.241, about TWICE the margin, so "not decisive" holds by a
+    wide margin on every platform and the assertion is about the geometry,
+    not about the last digit.
     """
     near_ambiguous_xy = np.array(
         [
@@ -1307,10 +1309,39 @@ def test_identify_missing_fiducial_ambiguous_case_not_identified():
     measured_points = _points_from_xy(reduced_intended_xy, prefix="MEAS")
 
     result = identify_missing_fiducial(
-        measured_points, intended_points, margin_fraction=1.0
+        measured_points, intended_points, margin_fraction=2.0
     )
 
     assert result.identified is False
+
+
+def test_identify_missing_fiducial_near_ambiguous_case_is_identified_at_a_lenient_fraction():
+    """Companion to the test above: the SAME near-ambiguous layout IS
+    identified when the decisiveness bar is lenient (margin_fraction=0.5, the
+    project default). Together the two tests pin down that the outcome really
+    is governed by margin_fraction, with a wide gap on each side (threshold
+    ~0.06 vs margin ~0.12 here; ~0.24 vs ~0.12 above), so neither depends on
+    floating-point rounding.
+    """
+    near_ambiguous_xy = np.array(
+        [
+            [0.0, 0.0],
+            [10.0, 0.0],
+            [10.0, 10.0],
+            [0.3, 10.0],
+            [5.0, 5.1],
+        ]
+    )
+    intended_points = _points_from_xy(near_ambiguous_xy, prefix="FID")
+    reduced_intended_xy = np.delete(near_ambiguous_xy, 0, axis=0)
+    measured_points = _points_from_xy(reduced_intended_xy, prefix="MEAS")
+
+    result = identify_missing_fiducial(
+        measured_points, intended_points, margin_fraction=0.5
+    )
+
+    assert result.identified is True
+    assert result.excluded_intended_index == 0
 
 
 def test_identify_missing_fiducial_raises_on_wrong_length_relationship():
