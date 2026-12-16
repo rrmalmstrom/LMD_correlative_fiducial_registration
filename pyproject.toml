@@ -9,9 +9,20 @@ description = "Coordinate correlation and co-registration tool for correlative m
 requires-python = ">=3.10"
 dependencies = [
     "numpy",
-    "scikit-image",
+    "scipy",
+    "scikit-image>=0.26",
     "pyyaml",
     "matplotlib",
+]
+
+[project.optional-dependencies]
+# Test-only dependencies: pytest to run the suite, pypdf to read a PDF's page
+# count back in tests/test_plotting.py and tests/test_cli.py (matplotlib's own
+# PdfPages needs no extra package to WRITE PDFs). Install with:
+#   pip install -e ".[test]"
+test = [
+    "pytest",
+    "pypdf",
 ]
 
 [project.scripts]
