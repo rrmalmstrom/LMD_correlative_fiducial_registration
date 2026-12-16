@@ -39,6 +39,7 @@ from lmd_fiducial_matching.config import (
 from lmd_fiducial_matching.core import (
     BarcodeProblem,
     apply_transform,
+    output_names,
     check_barcode_in_filenames,
     check_barcode_is_safe,
     compare_measured_vs_intended,
@@ -231,10 +232,22 @@ def build_arg_parser() -> argparse.ArgumentParser:
         ),
     )
     _add_barcode_arguments(parser, required=True)
-    parser.add_argument(
+    where = parser.add_mutually_exclusive_group(required=True)
+    where.add_argument(
         "--output",
-        required=True,
+        default=None,
         help="Path to write the LMD-importable output file to.",
+    )
+    where.add_argument(
+        "--output-dir",
+        default=None,
+        help=(
+            "Folder to write the results to; the tool chooses the file names "
+            "from the barcode (BARCODE_lmd_targets.txt, "
+            "BARCODE_lmd_targets_qc_report.md, BARCODE_lmd_targets_plots.pdf; "
+            "without a barcode: lmd_targets.txt, ...). Created if missing. "
+            "Give this OR --output, not both."
+        ),
     )
     parser.add_argument(
         "--target-radius",
@@ -325,11 +338,12 @@ def run_registration(
     instrument_type: str,
     intended_fiducials_path: str | Path,
     config_path: str | Path | None,
-    output_path: str | Path,
+    output_path: str | Path | None,
     target_radius: float = 15,
     prompt_fn=_interactive_prompt,
     barcode: str | None = None,
     ignore_barcode: bool = False,
+    output_dir: str | Path | None = None,
 ) -> None:
     """Top-level orchestration for the main `lmd-register` entry point
     (plan Section 2.7).
@@ -396,6 +410,16 @@ def run_registration(
       17. write_palmrobo(...) -- the final LMD-importable output file.
           Only ever reached if step 15's QC gate passed.
     """
+    # Exactly one way of saying where results go: a file path (`output_path`,
+    # the original behaviour) or a folder (`output_dir`, the tool then chooses
+    # the three file names from the barcode). Checked before anything else so a
+    # contradictory call creates nothing.
+    if (output_path is None) == (output_dir is None):
+        raise ValueError(
+            "run_registration needs exactly one of output_path (a file) or "
+            "output_dir (a folder) to say where the results go."
+        )
+
     # The barcode check runs FIRST: nothing is read or written for files that
     # may belong to a different slide. The intended-fiducials file is exempt.
     barcode_status = verify_barcode(
@@ -488,9 +512,18 @@ def run_registration(
     # or failed -- the report's whole purpose is explaining WHY a run
     # failed, so it must exist even when the final LMD output file is
     # withheld below.
-    output_path = Path(output_path)
+    if output_dir is not None:
+        names = output_names(
+            output_dir, None if ignore_barcode else barcode, "register"
+        )
+        output_path = names.lmd_file
+        plots_pdf_path = names.plots
+        report_path = names.report
+    else:
+        output_path = Path(output_path)
+        plots_pdf_path = output_path.with_name(f"{output_path.stem}_plots.pdf")
+        report_path = output_path.with_name(f"{output_path.stem}_qc_report.md")
     output_path.parent.mkdir(parents=True, exist_ok=True)
-    plots_pdf_path = output_path.with_name(f"{output_path.stem}_plots.pdf")
     save_qc_plots_pdf(
         lmd_fiducials=lmd_fiducials,
         predicted_fiducials=transformed_fiducials,
@@ -514,7 +547,6 @@ def run_registration(
             "target_radius": target_radius,
         },
     )
-    report_path = output_path.with_name(f"{output_path.stem}_qc_report.md")
     # Explicit UTF-8: the report contains a micro sign, and the file must read
     # the same on every machine, not in the OS's default code page.
     report_path.write_text(report_text, encoding="utf-8")
@@ -615,6 +647,7 @@ def main(argv: list[str] | None = None) -> None:
             intended_fiducials_path=args.intended_fiducials,
             config_path=args.config,
             output_path=args.output,
+            output_dir=args.output_dir,
             target_radius=args.target_radius,
             barcode=args.barcode,
             ignore_barcode=args.ignore_barcode,

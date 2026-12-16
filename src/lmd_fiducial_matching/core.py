@@ -43,6 +43,49 @@ class OperatorStop(RuntimeError):
         self.detail = detail
 
 
+class OutputNames(NamedTuple):
+    """The three output file paths for one run. `lmd_file` is None in preview
+    mode, which never writes an LMD import file."""
+
+    lmd_file: Path | None
+    report: Path
+    plots: Path
+
+
+def output_names(folder, barcode: str | None, mode: str) -> OutputNames:
+    """Choose the output file names for a run, from the slide barcode.
+
+    The page gives the tool an output FOLDER, so the tool picks the names. With
+    a barcode every name starts with `BARCODE_`; without one (the barcode check
+    was deliberately ignored) the fixed names are used, so a rerun in the same
+    folder replaces the earlier result (the overwrite question, item 14,
+    guards that). `mode` is "register" (LMD file, report, plots) or "preview"
+    (report and plots only).
+
+    The barcode is checked with `check_barcode_is_safe` FIRST, because it
+    becomes part of a path: a barcode like "../x" must never be able to change
+    where a file is written. Every returned path is directly inside `folder`.
+    """
+    if mode not in ("register", "preview"):
+        raise ValueError(
+            f"output_names: mode must be 'register' or 'preview', got {mode!r}."
+        )
+    folder = Path(folder)
+    prefix = "" if barcode is None else f"{check_barcode_is_safe(barcode)}_"
+    if mode == "register":
+        stem = f"{prefix}lmd_targets"
+        return OutputNames(
+            lmd_file=folder / f"{stem}.txt",
+            report=folder / f"{stem}_qc_report.md",
+            plots=folder / f"{stem}_plots.pdf",
+        )
+    return OutputNames(
+        lmd_file=None,
+        report=folder / f"{prefix}preview_qc_report.md",
+        plots=folder / f"{prefix}preview_plots.pdf",
+    )
+
+
 class BarcodeProblem(ValueError):
     """The barcode is missing, unsafe, contradictory, or not in a file name.
 
