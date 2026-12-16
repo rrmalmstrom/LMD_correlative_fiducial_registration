@@ -61,6 +61,7 @@ from lmd_fiducial_matching.qc import (
     run_qc_checks,
 )
 from lmd_fiducial_matching.reporting import generate_qc_report
+from lmd_fiducial_matching.session import QCFailed, stop_message
 from lmd_fiducial_matching.writer import write_palmrobo
 
 
@@ -450,11 +451,8 @@ def run_registration(
     write_palmrobo(output_points, output_metadata, output_path)
 
 
-class QCFailed(RuntimeError):
-    """Raised by run_registration when a blocking QC check fails. A
-    RuntimeError subclass (existing callers/tests keep working); the
-    command-line entry point turns it into a short message, since the full
-    reason is already in the printed QC report."""
+# `QCFailed` is defined in session.py (so that module never imports cli.py) and
+# imported above; it stays importable from here for existing callers and tests.
 
 
 def _exit_with(message: str, code: int = 1) -> None:
@@ -473,33 +471,24 @@ def _run_cli(func) -> None:
     - Ctrl-C, or input that is closed/missing when a question is asked;
     - a missing input file.
 
+    The wording and exit codes come from `session.stop_message`, the single
+    place that decides them, so a browser interface shows identical text.
     Anything else is a genuine problem and still shows its full traceback.
     """
     try:
         func()
-    except OperatorStop as stop:
-        _exit_with(f"{stop.message}\nNo LMD file was written. Nothing else to do.")
-    except QCFailed:
-        _exit_with(
-            "Stopped: QC failed, so no LMD file was written.\n"
-            "The QC report above (and the *_qc_report.md file next to your "
-            "output) says which check failed and why."
-        )
-    except KeyboardInterrupt:
-        _exit_with("Stopped: cancelled with Ctrl-C. No LMD file was written.", 130)
-    except EOFError:
-        _exit_with(
-            "Stopped: the tool asked a question but there was no way to "
-            "answer it (input is closed). Run it from an interactive "
-            "terminal.\nNo LMD file was written."
-        )
-    except FileNotFoundError as missing:
-        name = missing.filename if missing.filename else missing
-        _exit_with(
-            f"Stopped: could not find the file '{name}'.\n"
-            "Check the spelling of the path. Relative paths are looked up in "
-            "the folder your terminal is currently in (type pwd to see it)."
-        )
+    except (
+        OperatorStop,
+        QCFailed,
+        KeyboardInterrupt,
+        EOFError,
+        FileNotFoundError,
+    ) as ended_early:
+        stopped = stop_message(ended_early)
+        # stop_message recognises every type caught above.
+        assert stopped is not None
+        message, code = stopped
+        _exit_with(message, code)
 
 
 def main(argv: list[str] | None = None) -> None:
