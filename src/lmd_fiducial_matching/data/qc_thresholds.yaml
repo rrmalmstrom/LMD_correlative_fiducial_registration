@@ -1,0 +1,114 @@
+# LMD Fiducial Matching Tool — QC threshold configuration
+#
+# All values here are PLACEHOLDERS documented in
+# plans/LMD_fiducial_matching_development_plan.md Section 5 (Open Questions).
+# They must be tuned against real instrument repeatability data before
+# relying on this tool for actual dissections.
+#
+# --config is a REQUIRED CLI argument -- there is no built-in default
+# config baked into the tool. This file is a COPY-AND-EDIT STARTING
+# TEMPLATE, not a runtime fallback: copy it, review every value, and pass
+# your copy's path via --config. It is never read automatically by any
+# code path.
+#
+# "defaults" apply to every instrument unless overridden in that
+# instrument's block under "instruments". EVERY instrument_type the tool
+# will be run against MUST have its own explicit block under
+# "instruments" below (an empty block, e.g. "some_instrument: {}", is a
+# valid, deliberate way to say "just use defaults for this one" -- but an
+# instrument_type with NO block at all is a configuration error and will
+# be rejected). CLI flags (where available) take precedence over both.
+
+defaults:
+  # Residual RMS threshold (LMD units, e.g. micrometers). Needs real
+  # instrument noise/repeatability data to tune (see Section 1.2.3 note).
+  residual_rms_threshold: 1.0
+
+  # LOO-CV accuracy threshold = tolerance_fraction * --target-radius
+  # (operator-supplied per-run, not a config value — see CLI --target-radius).
+  # 1.0 = warn if estimated interior error exceeds the full target radius.
+  tolerance_fraction: 1.0
+
+  # Recovered affine-transform sanity limits (a HARD failure if exceeded -- a
+  # bad scale usually means a units mismatch, a big shear means the axes are
+  # not square to each other).
+  scale_range: [0.001, 1000.0]
+
+  # Largest acceptable shear (slant of the axes away from square), in
+  # degrees. ONE number, applied to the SIZE of the slant -- which way it
+  # leans is ignored. (It replaced a signed [min, max] shear_range pair that
+  # was ambiguous on mirrored imagers, where the sign of a real slant
+  # inverts.) A mirrored (flipped) fit is reported by the fitting library
+  # with shear near +/-180 degrees -- that is the mirror itself, not a slant
+  # -- so the check compares the shear modulo 180 degrees; the SAME limit
+  # therefore applies to flipped and unflipped instruments. Set it per
+  # instrument in its own block under "instruments" if one is looser.
+  #
+  # PLACEHOLDER -- NOT CALIBRATED: 0.1 was chosen by hand (it is NOT derived
+  # from any measurement). The idealized same-slide / same-technician /
+  # same-LMD calibration data showed 0.005-0.012 degrees, with one outlier at
+  # 0.094 (slidepos3 circle 63X variant A, the suspect mislabeled-row file),
+  # so 0.1 leaves a thin margin there. Real cross-instrument shear is unknown
+  # until the lab tests; revisit then. Unlike rotation, shear exceeding this
+  # BLOCKS the run.
+  max_shear: 0.1
+
+  # Expected slide rotations, in degrees, as a LIST (not a [min, max] pair).
+  # The affine fit absorbs any rotation, so an unexpected rotation does NOT
+  # hurt accuracy and is only a WARNING -- a heads-up that this is not the
+  # usual setup for this instrument, worth stopping to investigate (wrong
+  # slide, wrong files, mounting mistake). A rotation is "unexpected" if it
+  # is farther than rotation_tolerance from EVERY angle in this list
+  # (circular distance: -180 and +180 are the same orientation).
+  # Default: 0 and 180. An instrument that mounts slides sideways should add
+  # 90 and 270 in its own block under "instruments", e.g.
+  #   expected_rotations: [0.0, 90.0, 180.0, 270.0]
+  expected_rotations: [0.0, 180.0]
+
+  # PLACEHOLDER -- NOT CALIBRATED: degrees of slack around each expected
+  # rotation. The value 2.0 was chosen by hand (it is NOT derived from any
+  # measurement); it only needs to be comfortably larger than the idealized
+  # same-slide / same-technician / same-LMD calibration data, which showed
+  # rotations only 0.02-0.07 degrees from expected. Real cross-instrument
+  # mounting repeatability is unknown until the lab tests; revisit then. A
+  # rotation outside this tolerance only produces a WARNING (it never blocks a
+  # run).
+  rotation_tolerance: 2.0
+
+  # Correspondence decisiveness margin threshold = margin_fraction * R_worst_case.
+  # This is a PURE GEOMETRY fraction (Section 1.2.3) — it does NOT need
+  # instrument noise calibration, unlike residual_rms_threshold above.
+  margin_fraction: 0.5
+
+  # Output-domain bounds check (Section 3.5): targets must fall within the
+  # convex hull of the FITTED LMD fiducial positions, expanded by this
+  # dimensionless factor around its centroid (e.g. 1.25 = 25% beyond the
+  # fiducials' own footprint). Self-calibrates per run/per slide instead
+  # of a fixed absolute coordinate box.
+  bounds_expansion_factor: 1.25
+
+  # Whether this instrument/reference is expected to produce a mirrored
+  # fiducial constellation relative to the LMD frame (Section 1.2.1).
+  # A flip that does not match this setting is ALWAYS a hard failure, in
+  # BOTH directions (a flip seen when none is expected, or no flip seen when
+  # one is expected). An instrument that images the slide from the opposite
+  # side should set this to true; whatever rotation accompanies the flip is
+  # then judged separately against expected_rotations above.
+  expected_flip: false
+
+  # Degeneracy/collinearity check: max acceptable condition number.
+  max_condition_number: 1.0e+6
+
+  # Measured-vs-intended check (Section 2.6): max acceptable residual of
+  # the best-fit rotation+translation (no reflection) alignment, AFTER
+  # correspondence resolution. NOT a raw coordinate-offset threshold.
+  rigid_residual_threshold: 1.0
+
+instruments:
+  palmrobo:
+    expected_flip: false
+  generic_csv:
+    expected_flip: false
+    # Any key here overrides the corresponding "defaults" value for this
+    # instrument only, e.g.:
+    # residual_rms_threshold: 2.0

@@ -27,6 +27,48 @@ from typing import Any
 
 import yaml
 
+# Every threshold the engine reads from the resolved settings. Kept here, next
+# to the loader, so a test can prove the shipped file defines all of them.
+REQUIRED_DEFAULT_KEYS = (
+    "residual_rms_threshold",
+    "tolerance_fraction",
+    "scale_range",
+    "max_shear",
+    "expected_rotations",
+    "rotation_tolerance",
+    "margin_fraction",
+    "bounds_expansion_factor",
+    "expected_flip",
+    "max_condition_number",
+    "rigid_residual_threshold",
+)
+
+
+def shipped_config_path() -> Path:
+    """Path of the premade QC settings file that ships inside the package.
+
+    Used ONLY when the operator leaves `--config` out. Operators then never
+    have to find, choose or edit a settings file. The administrator can still
+    pass `--config` to use a different file. The shipped values are
+    uncalibrated placeholders (the file says so), which is why every report
+    names the settings file it was produced with.
+    """
+    return Path(__file__).resolve().parent / "data" / "qc_thresholds.yaml"
+
+
+def describe_config_source(config_path: str | Path | None) -> str:
+    """One line for the QC report saying which settings file produced it.
+
+    A mistyped `--config` never falls back to the shipped file (that would be
+    a silent default); only leaving `--config` out selects it.
+    """
+    if config_path is None:
+        return (
+            f"{shipped_config_path().name} (the shipped settings file; its "
+            "values are uncalibrated placeholders)"
+        )
+    return str(config_path)
+
 
 def load_config(path: str | Path) -> dict[str, Any]:
     """Load the QC threshold configuration from the YAML file at `path`.

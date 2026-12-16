@@ -75,7 +75,9 @@ def test_target_radius_negative_raises_at_parse_time():
 
 
 def test_missing_required_argument_raises_at_parse_time():
-    # Omit --config entirely -- required per Section 2.1's design correction.
+    # Omit --output: still required. (--config used to be the example here, but
+    # it became OPTIONAL in item 10: leaving it out selects the settings file
+    # shipped with the tool. tests/test_shipped_config.py covers that.)
     incomplete = [
         "--lmd-fiducials",
         "lmd.txt",
@@ -85,8 +87,8 @@ def test_missing_required_argument_raises_at_parse_time():
         "generic_csv",
         "--intended-fiducials",
         "intended.txt",
-        "--output",
-        "out.txt",
+        "--config",
+        "config.yaml",
     ]
     with pytest.raises(SystemExit):
         _parse(incomplete)

@@ -30,7 +30,12 @@ import argparse
 import sys
 from pathlib import Path
 
-from lmd_fiducial_matching.config import load_config, resolve_instrument_config
+from lmd_fiducial_matching.config import (
+    describe_config_source,
+    load_config,
+    resolve_instrument_config,
+    shipped_config_path,
+)
 from lmd_fiducial_matching.core import (
     apply_transform,
     compare_measured_vs_intended,
@@ -142,11 +147,13 @@ def build_arg_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--config",
-        required=True,
+        default=None,
         help=(
-            "Path to the YAML QC threshold config file. Required -- there "
-            "is no built-in default (see config/qc_thresholds.example.yaml "
-            "for a copy-and-edit starting template)."
+            "OPTIONAL. Path to a YAML QC threshold config file. Leave it out "
+            "to use the settings file that ships with the tool (its values "
+            "are uncalibrated placeholders, and every report says which "
+            "file was used). A path that does not exist is an error; it "
+            "never falls back to the shipped file."
         ),
     )
     parser.add_argument(
@@ -242,7 +249,7 @@ def run_registration(
     instrument_path: str | Path,
     instrument_type: str,
     intended_fiducials_path: str | Path,
-    config_path: str | Path,
+    config_path: str | Path | None,
     output_path: str | Path,
     target_radius: float = 15,
     prompt_fn=_interactive_prompt,
@@ -312,7 +319,10 @@ def run_registration(
       17. write_palmrobo(...) -- the final LMD-importable output file.
           Only ever reached if step 15's QC gate passed.
     """
-    config = load_config(config_path)
+    # config_path=None means "use the settings file shipped with the tool"; an
+    # explicit path is used as given and is NEVER replaced by the shipped file
+    # (a mistyped path must fail, not fall back silently).
+    config = load_config(shipped_config_path() if config_path is None else config_path)
     resolved_config = resolve_instrument_config(config, instrument_type)
     margin_fraction = resolved_config["margin_fraction"]
     rigid_residual_threshold = resolved_config["rigid_residual_threshold"]
@@ -413,6 +423,7 @@ def run_registration(
             "instrument_path": str(instrument_path),
             "instrument_type": instrument_type,
             "intended_fiducials_path": str(intended_fiducials_path),
+            "settings_file": describe_config_source(config_path),
             "target_radius": target_radius,
         },
     )
@@ -567,8 +578,13 @@ def build_preview_arg_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--config",
-        required=True,
-        help="Path to the YAML QC threshold config file. Required -- no built-in default.",
+        default=None,
+        help=(
+            "OPTIONAL. Path to a YAML QC threshold config file. Leave it out "
+            "to use the settings file that ships with the tool. A path that "
+            "does not exist is an error; it never falls back to the shipped "
+            "file."
+        ),
     )
     parser.add_argument(
         "--output-dir",
@@ -597,7 +613,7 @@ def run_preview_qc(
     instrument_path: str | Path,
     instrument_type: str,
     intended_fiducials_path: str | Path,
-    config_path: str | Path,
+    config_path: str | Path | None,
     output_dir: str | Path,
     target_radius: float = 15,
     prompt_fn=_interactive_prompt,
@@ -654,7 +670,8 @@ def run_preview_qc(
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
 
-    config = load_config(config_path)
+    # None = the shipped settings file; an explicit path never falls back.
+    config = load_config(shipped_config_path() if config_path is None else config_path)
     resolved_config = resolve_instrument_config(config, instrument_type)
 
     intended_fiducials = parse_palmrobo(intended_fiducials_path)
@@ -737,6 +754,7 @@ def run_preview_qc(
             "instrument_path": str(instrument_path),
             "instrument_type": instrument_type,
             "intended_fiducials_path": str(intended_fiducials_path),
+            "settings_file": describe_config_source(config_path),
             "target_radius": target_radius,
         },
         extra_notes=caveat,

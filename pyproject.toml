@@ -32,6 +32,11 @@ lmd-preview-qc = "lmd_fiducial_matching.cli:preview_main"
 [tool.setuptools.packages.find]
 where = ["src"]
 
+# The premade QC settings file ships INSIDE the package, so it is installed
+# with the tool and found automatically when --config is left out.
+[tool.setuptools.package-data]
+lmd_fiducial_matching = ["data/*.yaml"]
+
 [tool.black]
 line-length = 88
 target-version = ["py310"]
