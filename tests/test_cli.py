@@ -511,6 +511,158 @@ def test_run_registration_integration_ambiguous_correspondence_through_real_cli(
 
 
 # ---------------------------------------------------------------------------
+# Fiducial-count ceiling (MAX_FIDUCIALS = 5), ADVERSARIAL: a fiducial file with
+# far too many rows must stop instantly, through the real entry points, and
+# never reach the O(N!) correspondence search (12 rows would be ~479 million
+# orderings, effectively a hang).
+# ---------------------------------------------------------------------------
+
+
+def _write_palmrobo_fiducial_rows(path: Path, count: int) -> None:
+    """Write a syntactically valid PALMRobo file with `count` rows laid out on
+    an irregular spiral, so nothing about the geometry itself is degenerate.
+    """
+    lines = [
+        "PALMRobo Elements",
+        "Version:\tV 4.9.0.0",
+        "Date, Time :\t19.10.2026\t11:04:23",
+        "",
+        "MICROMETER",
+        "Elements :",
+        "",
+        "Type\tColor\tThickness\tNo\tLaser function\tCutShot\tArea\tZ\tWell\t"
+        "Objective\tComment\tCoordinates\t",
+        "",
+    ]
+    for i in range(count):
+        x = 1000.0 * (i + 1) + 37.0 * i * i
+        y = 800.0 * (i + 2) - 53.0 * i
+        lines.append(
+            f"Dot\tblue\t11\t{i + 1}\tLPC\t0,0\t0.000\t6612\tmanual\t"
+            f"63x - LD Plan-Neofluar 63x/0.75 Korr M27\tF{i}\t"
+        )
+        lines.append(f".\t{x},{y}")
+        lines.append("")
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def test_run_registration_stops_instantly_on_twelve_fiducial_rows(tmp_path):
+    import time
+
+    lmd_fiducials_path = tmp_path / "lmd_twelve.txt"
+    _write_palmrobo_fiducial_rows(lmd_fiducials_path, 12)
+    intended_fiducials_path = tmp_path / "intended_twelve.txt"
+    _write_palmrobo_fiducial_rows(intended_fiducials_path, 12)
+
+    instrument_path = tmp_path / "instrument.csv"
+    instrument_path.write_text(
+        "name,x,y\n" + "\n".join(f"F{i},{i},{i * 2}" for i in range(12)) + "\n"
+    )
+    config_path = _write_config(tmp_path)
+    output_path = tmp_path / "output.txt"
+
+    started = time.monotonic()
+    with pytest.raises(ValueError, match="at most 5"):
+        run_registration(
+            lmd_fiducials_path=lmd_fiducials_path,
+            instrument_path=instrument_path,
+            instrument_type="generic_csv",
+            intended_fiducials_path=intended_fiducials_path,
+            config_path=config_path,
+            output_path=output_path,
+            target_radius=15,
+            prompt_fn=lambda message: True,
+        )
+    elapsed = time.monotonic() - started
+
+    assert elapsed < 2.0, f"took {elapsed:.1f}s: the factorial search was reached"
+    assert not output_path.exists()
+    assert not (tmp_path / "output_qc_report.md").exists()
+    assert not (tmp_path / "output_plots.pdf").exists()
+
+
+def test_run_registration_stops_instantly_when_only_the_intended_file_is_oversized(
+    tmp_path,
+):
+    """The intended/etched file also drives a factorial search (the measured-
+    vs-intended correspondence), so an oversized INTENDED file must stop the run
+    just as quickly even when the LMD fiducial file itself is fine.
+    """
+    import time
+
+    lmd_fiducials_path = FIXTURES_DIR / "palmrobo_matching_generic_instrument.txt"
+    intended_fiducials_path = tmp_path / "intended_twelve.txt"
+    _write_palmrobo_fiducial_rows(intended_fiducials_path, 12)
+    instrument_path = FIXTURES_DIR / "generic_instrument.csv"
+    config_path = _write_config(tmp_path)
+    output_path = tmp_path / "output.txt"
+
+    started = time.monotonic()
+    with pytest.raises(ValueError, match="at most 5"):
+        run_registration(
+            lmd_fiducials_path=lmd_fiducials_path,
+            instrument_path=instrument_path,
+            instrument_type="generic_csv",
+            intended_fiducials_path=intended_fiducials_path,
+            config_path=config_path,
+            output_path=output_path,
+            target_radius=15,
+            prompt_fn=lambda message: True,
+        )
+    assert time.monotonic() - started < 2.0
+    assert not output_path.exists()
+
+
+def test_run_preview_qc_stops_instantly_on_twelve_fiducial_rows(tmp_path):
+    import time
+
+    intended_fiducials_path = tmp_path / "intended_twelve.txt"
+    _write_palmrobo_fiducial_rows(intended_fiducials_path, 12)
+    instrument_path = FIXTURES_DIR / "generic_instrument.csv"
+    config_path = _write_config(tmp_path)
+    output_dir = tmp_path / "preview_out"
+
+    started = time.monotonic()
+    with pytest.raises(ValueError, match="at most 5"):
+        run_preview_qc(
+            instrument_path=instrument_path,
+            instrument_type="generic_csv",
+            intended_fiducials_path=intended_fiducials_path,
+            config_path=config_path,
+            output_dir=output_dir,
+            target_radius=15,
+            prompt_fn=lambda message: True,
+        )
+    assert time.monotonic() - started < 2.0
+    assert not (output_dir / "preview_plots.pdf").exists()
+
+
+def test_run_registration_still_accepts_exactly_five_fiducials(tmp_path):
+    """Regression guard for the ceiling: the real 5-fiducial design must keep
+    working end to end (the existing happy-path tests cover this too; this one
+    names the boundary explicitly).
+    """
+    lmd_fiducials_path = FIXTURES_DIR / "palmrobo_matching_generic_instrument.txt"
+    intended_fiducials_path = tmp_path / "intended.txt"
+    intended_fiducials_path.write_text(lmd_fiducials_path.read_text())
+    config_path = _write_config(tmp_path)
+    output_path = tmp_path / "output.txt"
+
+    run_registration(
+        lmd_fiducials_path=lmd_fiducials_path,
+        instrument_path=FIXTURES_DIR / "generic_instrument.csv",
+        instrument_type="generic_csv",
+        intended_fiducials_path=intended_fiducials_path,
+        config_path=config_path,
+        output_path=output_path,
+        target_radius=15,
+        prompt_fn=lambda message: True,
+    )
+
+    assert output_path.exists()
+
+
+# ---------------------------------------------------------------------------
 # 3.6 -- run_qc_checks wired into run_registration: any failing QC check
 # must unconditionally block output, no override of any kind.
 # ---------------------------------------------------------------------------

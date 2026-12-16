@@ -127,6 +127,28 @@ def test_determine_fiducial_count_raises_on_zero():
         determine_fiducial_count([])
 
 
+def test_determine_fiducial_count_accepts_exactly_the_maximum():
+    """The physical design is 5 fiducials; exactly the maximum must pass."""
+    from lmd_fiducial_matching.core import MAX_FIDUCIALS
+
+    assert MAX_FIDUCIALS == 5
+    assert determine_fiducial_count(_mk_points(MAX_FIDUCIALS)) == MAX_FIDUCIALS
+
+
+def test_determine_fiducial_count_raises_above_the_maximum_with_a_clear_message():
+    """More than 5 rows in a fiducial file is almost certainly the wrong file
+    (for example an ROI/target list in the fiducial slot). The correspondence
+    search is O(N!), so the run must stop BEFORE any search, naming the count,
+    the limit and the likely cause.
+    """
+    with pytest.raises(ValueError, match="at most 5") as excinfo:
+        determine_fiducial_count(_mk_points(6))
+
+    message = str(excinfo.value)
+    assert "6" in message
+    assert "wrong file" in message.lower()
+
+
 def test_split_fiducials_and_targets_splits_by_position():
     points = _mk_points(5) + [
         Point(name="ROI_1", x=10.0, y=0.0, is_fiducial=False),

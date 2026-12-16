@@ -102,15 +102,30 @@ def make_point_set(points: list[Point]) -> list[Point]:
 
 MIN_FIDUCIALS = 4
 
+# The current physical design is 5 fiducials (four corners plus one
+# off-centre point). N is read from the fiducial file's own row count, so
+# without a ceiling a wrong file (for example a long ROI/target list placed in
+# the fiducial slot) would make N large, and the correspondence search tries
+# every ordering: N! of them (12 rows = about 479 million), and several
+# functions repeat it. The run would effectively hang. This ceiling stops the
+# run immediately, before any search starts. It is deliberately a fixed value
+# in the code, not something the operator types: raise it here, on purpose, if
+# the physical design ever changes.
+MAX_FIDUCIALS = 5
+
 
 def determine_fiducial_count(lmd_points: list[Point]) -> int:
-    """Return the number of fiducials N, read from the LMD reference file's
-    own row count.
+    """Return the number of fiducials N, read from the fiducial file's own row
+    count.
 
     Raises ValueError if N < 4, since a meaningful affine fit (6 degrees
     of freedom) plus leave-one-out cross-validation both require at least
     4 points -- this is an early, descriptive guard, not a deep
     numpy/LOO-CV crash downstream.
+
+    Raises ValueError if N > MAX_FIDUCIALS (5): see the note on MAX_FIDUCIALS.
+    The message names the count found, the limit, and the most likely cause (a
+    wrong file in the fiducial slot).
     """
     n = len(lmd_points)
     if n < MIN_FIDUCIALS:
@@ -118,6 +133,15 @@ def determine_fiducial_count(lmd_points: list[Point]) -> int:
             f"LMD fiducial reference file has only {n} fiducial(s); at "
             f"least {MIN_FIDUCIALS} are required for a meaningful affine "
             "fit and leave-one-out cross-validation."
+        )
+    if n > MAX_FIDUCIALS:
+        raise ValueError(
+            f"A fiducial file has {n} rows, but at most {MAX_FIDUCIALS} "
+            "fiducials are supported (the current physical design is "
+            f"{MAX_FIDUCIALS}). This is most likely the wrong file in a "
+            "fiducial slot (for example a target/ROI list). Nothing was "
+            "processed. Check that you chose the fiducial files, not the "
+            "target files."
         )
     return n
 

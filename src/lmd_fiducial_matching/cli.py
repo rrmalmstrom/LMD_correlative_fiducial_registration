@@ -306,6 +306,14 @@ def run_registration(
     lmd_fiducials = parse_palmrobo(lmd_fiducials_path)
     n = determine_fiducial_count(lmd_fiducials)
 
+    # The intended/etched file ALSO drives a factorial correspondence search
+    # (compare_measured_vs_intended), so it gets the same fiducial-count
+    # check, and BEFORE any search runs. Previously it was parsed only after
+    # resolve_fiducial_correspondence, so an oversized intended file reached a
+    # search first and was reported only by a later, different message.
+    intended_fiducials = parse_palmrobo(intended_fiducials_path)
+    determine_fiducial_count(intended_fiducials)
+
     instrument_points = select_parser(instrument_type, instrument_path)
     make_point_set(instrument_points)
 
@@ -318,7 +326,6 @@ def run_registration(
         prompt_fn=prompt_fn,
     )
 
-    intended_fiducials = parse_palmrobo(intended_fiducials_path)
     comparison_result = compare_measured_vs_intended(
         lmd_fiducials,
         intended_fiducials,
