@@ -44,6 +44,83 @@ class OperatorStop(RuntimeError):
 
 
 # ---------------------------------------------------------------------------
+# Barcode check (plan Section 1.2.4, barcode part)
+# ---------------------------------------------------------------------------
+
+# Letters, digits, underscore, hyphen and dot only. The barcode will become part
+# of output file names, so anything that could change where a file is written
+# (slashes, "..") or that file systems treat specially is refused up front.
+_SAFE_BARCODE_CHARACTERS = frozenset(
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-."
+)
+MAX_BARCODE_LENGTH = 64
+
+
+def check_barcode_is_safe(barcode) -> str:
+    """Return the barcode trimmed of surrounding spaces, or raise ValueError.
+
+    The barcode is typed or scanned by the operator and is later used inside
+    output file names, so it is checked like any outside input: it must be
+    text, non-empty, at most 64 characters, made only of letters, digits, `_`,
+    `-` and `.`, must not start with `.` or `-` (hidden files, options), and
+    must not contain `..` (folder traversal). Slashes, spaces, tabs, line
+    breaks, control characters, accents and wildcards are therefore all
+    refused, with one message that names the barcode problem.
+    """
+    if not isinstance(barcode, str):
+        raise ValueError(
+            f"Barcode must be text, but got {type(barcode).__name__} ({barcode!r})."
+        )
+    trimmed = barcode.strip()
+    if not trimmed:
+        raise ValueError("Barcode is empty. Type or scan the slide's barcode.")
+    if len(trimmed) > MAX_BARCODE_LENGTH:
+        raise ValueError(
+            f"Barcode is too long ({len(trimmed)} characters; the limit is "
+            f"{MAX_BARCODE_LENGTH})."
+        )
+    bad = sorted({ch for ch in trimmed if ch not in _SAFE_BARCODE_CHARACTERS})
+    if bad:
+        shown = " ".join(repr(ch) for ch in bad)
+        raise ValueError(
+            f"Barcode {trimmed!r} contains character(s) that are not allowed: "
+            f"{shown}. Use only letters, digits, '_', '-' and '.'."
+        )
+    if trimmed.startswith((".", "-")):
+        raise ValueError(f"Barcode {trimmed!r} must not start with '.' or '-'.")
+    if ".." in trimmed:
+        raise ValueError(f"Barcode {trimmed!r} must not contain '..'.")
+    return trimmed
+
+
+def check_barcode_in_filenames(barcode: str, files: dict[str, str]) -> None:
+    """Stop (ValueError) unless `barcode` is in the FILE NAME of every file.
+
+    `files` maps a plain-language role ("LMD fiducials", "instrument") to the
+    path the operator gave. Only the file name counts, never the folder, and
+    the match is exact and case-sensitive. EVERY file missing the barcode is
+    listed, so the operator can fix all of them at once. An empty `files` is an
+    error, not a pass: "nothing to check" must never look like success. The
+    barcode itself is checked for safety first.
+    """
+    barcode = check_barcode_is_safe(barcode)
+    if not files:
+        raise ValueError("Barcode check was asked to check no files at all.")
+    missing = []
+    for role, path in files.items():
+        name = Path(str(path)).name
+        if barcode not in name:
+            missing.append(f"  - {role}: file name '{name}'")
+    if missing:
+        raise ValueError(
+            f"Barcode check failed: the barcode '{barcode}' is not in the file "
+            "name of:\n"
+            + "\n".join(missing)
+            + "\nThese files may belong to a different slide. Nothing was done."
+        )
+
+
+# ---------------------------------------------------------------------------
 # 1.1 Core data types
 # ---------------------------------------------------------------------------
 

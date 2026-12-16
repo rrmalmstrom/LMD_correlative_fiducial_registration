@@ -37,6 +37,7 @@ def _register(tmp_path, prompt_fn):
         output_path=tmp_path / "out" / "lmd_targets.txt",
         target_radius=15,
         prompt_fn=prompt_fn,
+        ignore_barcode=True,
     )
 
 
@@ -90,6 +91,7 @@ def test_missing_input_file_inside_run_captured_is_a_clean_stop(tmp_path):
             config_path=_CONFIG,
             output_path=tmp_path / "out" / "lmd_targets.txt",
             prompt_fn=lambda message: True,
+            ignore_barcode=True,
         )
 
     out = run_captured(body)

@@ -92,6 +92,7 @@ _REGISTER_ARGS = [
     "--instrument-type", "generic_csv",
     "--intended-fiducials", "intended.txt",
     "--output", "out.txt",
+    "--ignore-barcode",
 ]  # fmt: skip
 
 _PREVIEW_ARGS = [
@@ -132,6 +133,7 @@ def _register_without_config(tmp_path):
         output_path=tmp_path / "out" / "lmd_targets.txt",
         target_radius=15,
         prompt_fn=lambda message: True,
+        ignore_barcode=True,
     )
 
 
@@ -156,6 +158,7 @@ def test_register_with_an_explicit_config_names_that_file_in_the_report(tmp_path
         output_path=tmp_path / "out" / "lmd_targets.txt",
         target_radius=15,
         prompt_fn=lambda message: True,
+        ignore_barcode=True,
     )
     report = (tmp_path / "out" / "lmd_targets_qc_report.md").read_text(encoding="utf-8")
     assert str(_EXAMPLE_CONFIG) in report
@@ -191,6 +194,7 @@ def test_unknown_instrument_type_without_config_still_fails_loudly(tmp_path):
             output_path=tmp_path / "out" / "lmd_targets.txt",
             target_radius=15,
             prompt_fn=lambda message: True,
+            ignore_barcode=True,
         )
 
 
@@ -209,4 +213,5 @@ def test_missing_explicit_config_is_still_a_missing_file_error_not_a_fallback(
             output_path=tmp_path / "out" / "lmd_targets.txt",
             target_radius=15,
             prompt_fn=lambda message: True,
+            ignore_barcode=True,
         )

@@ -46,6 +46,7 @@ _REQUIRED_ARGS = [
     "config.yaml",
     "--output",
     "out.txt",
+    "--ignore-barcode",
 ]
 
 
@@ -212,6 +213,7 @@ def test_run_registration_end_to_end_produces_valid_output(tmp_path):
         output_path=output_path,
         target_radius=15,
         prompt_fn=lambda message: True,
+        ignore_barcode=True,
     )
 
     assert output_path.exists()
@@ -276,6 +278,7 @@ def test_run_registration_out_of_bounds_exclude_flow_omits_only_bad_target(tmp_p
         output_path=output_path,
         target_radius=15,
         prompt_fn=_prompt_fn,
+        ignore_barcode=True,
     )
 
     assert len(prompt_log) == 2  # the two out-of-bounds prompts fired
@@ -319,6 +322,7 @@ def test_run_registration_out_of_bounds_decline_raises_no_output(tmp_path):
             output_path=output_path,
             target_radius=15,
             prompt_fn=_prompt_fn,
+            ignore_barcode=True,
         )
 
     assert not output_path.exists()
@@ -362,6 +366,7 @@ def test_run_registration_raises_immediately_on_duplicate_target_name(tmp_path):
             output_path=output_path,
             target_radius=15,
             prompt_fn=lambda message: True,
+            ignore_barcode=True,
         )
     assert not output_path.exists()
 
@@ -424,6 +429,7 @@ def test_run_registration_integration_wrong_fiducial_count_through_real_cli(
             output_path=output_path,
             target_radius=15,
             prompt_fn=lambda message: True,
+            ignore_barcode=True,
         )
 
     assert not output_path.exists()
@@ -505,6 +511,7 @@ def test_run_registration_integration_ambiguous_correspondence_through_real_cli(
             output_path=output_path,
             target_radius=15,
             prompt_fn=lambda message: True,
+            ignore_barcode=True,
         )
 
     assert not output_path.exists()
@@ -574,6 +581,7 @@ def test_run_registration_stops_instantly_on_twelve_fiducial_rows(tmp_path):
             output_path=output_path,
             target_radius=15,
             prompt_fn=lambda message: True,
+            ignore_barcode=True,
         )
     elapsed = time.monotonic() - started
 
@@ -610,6 +618,7 @@ def test_run_registration_stops_instantly_when_only_the_intended_file_is_oversiz
             output_path=output_path,
             target_radius=15,
             prompt_fn=lambda message: True,
+            ignore_barcode=True,
         )
     assert time.monotonic() - started < 2.0
     assert not output_path.exists()
@@ -659,6 +668,7 @@ def test_run_registration_still_accepts_exactly_five_fiducials(tmp_path):
         output_path=output_path,
         target_radius=15,
         prompt_fn=lambda message: True,
+        ignore_barcode=True,
     )
 
     assert output_path.exists()
@@ -713,6 +723,7 @@ def test_run_registration_blocks_output_when_qc_fails(tmp_path):
             output_path=output_path,
             target_radius=15,
             prompt_fn=lambda message: True,
+            ignore_barcode=True,
         )
     assert not output_path.exists()
 
@@ -739,6 +750,7 @@ def test_run_registration_writes_output_when_qc_passes(tmp_path):
         output_path=output_path,
         target_radius=15,
         prompt_fn=lambda message: True,
+        ignore_barcode=True,
     )
     assert output_path.exists()
 
@@ -764,6 +776,7 @@ def test_run_registration_creates_missing_output_directory(tmp_path):
         output_path=output_path,
         target_radius=15,
         prompt_fn=lambda message: True,
+        ignore_barcode=True,
     )
     assert output_path.exists()
     assert (output_path.parent / "output_qc_report.md").exists()
@@ -802,6 +815,7 @@ def test_run_registration_always_produces_plots_and_qc_report(tmp_path):
         output_path=output_path,
         target_radius=15,
         prompt_fn=lambda message: True,
+        ignore_barcode=True,
     )
 
     assert output_path.exists()
@@ -843,6 +857,7 @@ def test_qc_report_file_is_written_as_utf8_bytes(tmp_path):
         output_path=output_path,
         target_radius=15,
         prompt_fn=lambda message: True,
+        ignore_barcode=True,
     )
 
     raw = (tmp_path / "output_qc_report.md").read_bytes()
@@ -957,6 +972,7 @@ def test_run_registration_produces_qc_report_even_when_qc_fails(tmp_path):
             output_path=output_path,
             target_radius=15,
             prompt_fn=lambda message: True,
+            ignore_barcode=True,
         )
 
     assert not output_path.exists()
@@ -998,6 +1014,7 @@ def test_phase_2_integration_palmrobo_lmd_fiducials_plus_generic_csv_instrument(
         output_path=output_path,
         target_radius=15,
         prompt_fn=lambda message: True,
+        ignore_barcode=True,
     )
 
     assert output_path.exists()
@@ -1320,6 +1337,7 @@ def _data3_register_argv(tmp_path):
         "--instrument-type", "palmrobo",
         "--config", str(_EXAMPLE_CONFIG),
         "--output", str(tmp_path / "out" / "lmd_targets.txt"),
+        "--ignore-barcode",
     ]  # fmt: skip
 
 

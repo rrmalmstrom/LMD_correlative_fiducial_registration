@@ -38,6 +38,8 @@ from lmd_fiducial_matching.config import (
 )
 from lmd_fiducial_matching.core import (
     apply_transform,
+    check_barcode_in_filenames,
+    check_barcode_is_safe,
     compare_measured_vs_intended,
     compute_residuals,
     determine_fiducial_count,
@@ -86,6 +88,77 @@ def _positive_target_radius(value: str) -> float:
     # Preserve int-like values as int for friendlier default display/equality
     # (the plan-documented default is the integer 15).
     return int(parsed) if parsed == int(parsed) else parsed
+
+
+def verify_barcode(
+    barcode: str | None,
+    ignore_barcode: bool,
+    files: dict[str, str | Path],
+    required: bool,
+) -> str:
+    """Run the barcode check FIRST in a run, before any file is read or any
+    folder is created, and return the one-line status for the QC report.
+
+    - Both `barcode` and `ignore_barcode` given: error (contradiction).
+    - Neither given: an error when `required` (register), "NOT CHECKED" when
+      not (preview). Calling the engine directly can therefore never skip the
+      check by accident.
+    - `ignore_barcode`: prints a loud notice on screen and returns an
+      "IGNORED ... not verified" status, so a result can never be mistaken for
+      a verified one.
+    - Otherwise the barcode must be safe and be in every covered file NAME;
+      a ValueError naming each offending file stops the run.
+    """
+    if barcode is not None and ignore_barcode:
+        raise ValueError(
+            "Barcode: give either a barcode or ignore the check, not both."
+        )
+    if ignore_barcode:
+        print(
+            f"\n{_RULE}\n  WARNING: the barcode check was ignored. The files are "
+            f"NOT verified to belong to the same slide.\n{_RULE}\n"
+        )
+        return "IGNORED (files NOT verified to belong to one slide)"
+    if barcode is None:
+        if required:
+            raise ValueError(
+                "Barcode: a barcode is required. Give --barcode TEXT, or "
+                "--ignore-barcode to skip the check on purpose."
+            )
+        return "NOT CHECKED (no barcode given)"
+    checked = check_barcode_is_safe(barcode)
+    check_barcode_in_filenames(checked, {k: str(v) for k, v in files.items()})
+    return f"PASSED for barcode {checked}"
+
+
+def _add_barcode_arguments(parser: argparse.ArgumentParser, required: bool) -> None:
+    """Add --barcode and --ignore-barcode (item 11).
+
+    `required=True` (lmd-register): the operator must give EXACTLY ONE of the
+    two, so skipping the check is always a deliberate act, never an accident.
+    `required=False` (lmd-preview-qc): both may be left out, in which case the
+    report says the barcode was not checked. Giving both is always an error.
+    """
+    group = parser.add_mutually_exclusive_group(required=required)
+    group.add_argument(
+        "--barcode",
+        default=None,
+        help=(
+            "The slide's barcode. Its exact text (capital letters matter) must "
+            "appear in the FILE NAME (not the folder) of the LMD fiducials file "
+            "and of the instrument file; the intended-fiducials file is "
+            "exempt. A file name without it stops the run before any work. "
+            "Letters, digits, '_', '-' and '.' only, at most 64 characters."
+        ),
+    )
+    group.add_argument(
+        "--ignore-barcode",
+        action="store_true",
+        help=(
+            "Deliberately skip the barcode check. The screen and the QC report "
+            "will say the barcode was NOT verified."
+        ),
+    )
 
 
 def build_arg_parser() -> argparse.ArgumentParser:
@@ -156,6 +229,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
             "never falls back to the shipped file."
         ),
     )
+    _add_barcode_arguments(parser, required=True)
     parser.add_argument(
         "--output",
         required=True,
@@ -253,6 +327,8 @@ def run_registration(
     output_path: str | Path,
     target_radius: float = 15,
     prompt_fn=_interactive_prompt,
+    barcode: str | None = None,
+    ignore_barcode: bool = False,
 ) -> None:
     """Top-level orchestration for the main `lmd-register` entry point
     (plan Section 2.7).
@@ -319,6 +395,15 @@ def run_registration(
       17. write_palmrobo(...) -- the final LMD-importable output file.
           Only ever reached if step 15's QC gate passed.
     """
+    # The barcode check runs FIRST: nothing is read or written for files that
+    # may belong to a different slide. The intended-fiducials file is exempt.
+    barcode_status = verify_barcode(
+        barcode,
+        ignore_barcode,
+        {"LMD fiducials": lmd_fiducials_path, "instrument": instrument_path},
+        required=True,
+    )
+
     # config_path=None means "use the settings file shipped with the tool"; an
     # explicit path is used as given and is NEVER replaced by the shipped file
     # (a mistyped path must fail, not fall back silently).
@@ -424,6 +509,7 @@ def run_registration(
             "instrument_type": instrument_type,
             "intended_fiducials_path": str(intended_fiducials_path),
             "settings_file": describe_config_source(config_path),
+            "Barcode check": barcode_status,
             "target_radius": target_radius,
         },
     )
@@ -528,6 +614,8 @@ def main(argv: list[str] | None = None) -> None:
             config_path=args.config,
             output_path=args.output,
             target_radius=args.target_radius,
+            barcode=args.barcode,
+            ignore_barcode=args.ignore_barcode,
         )
     )
 
@@ -586,6 +674,7 @@ def build_preview_arg_parser() -> argparse.ArgumentParser:
             "file."
         ),
     )
+    _add_barcode_arguments(parser, required=False)
     parser.add_argument(
         "--output-dir",
         required=True,
@@ -617,6 +706,8 @@ def run_preview_qc(
     output_dir: str | Path,
     target_radius: float = 15,
     prompt_fn=_interactive_prompt,
+    barcode: str | None = None,
+    ignore_barcode: bool = False,
 ) -> str:
     """Top-level orchestration for the `lmd-preview-qc` early-checkpoint
     entry point (plan Section 2.9, REVISED by item 3.8.1 to use the same
@@ -667,6 +758,17 @@ def run_preview_qc(
     terminal by preview_main, and written verbatim to
     `output_dir/preview_qc_report.md`).
     """
+    # Barcode check FIRST, before the output folder is even created. Optional
+    # here: with no barcode the report says "NOT CHECKED". The LMD fiducials
+    # file does not exist yet at this stage, so only the instrument file is
+    # covered; the intended-fiducials file is exempt.
+    barcode_status = verify_barcode(
+        barcode,
+        ignore_barcode,
+        {"instrument": instrument_path},
+        required=False,
+    )
+
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
 
@@ -755,6 +857,7 @@ def run_preview_qc(
             "instrument_type": instrument_type,
             "intended_fiducials_path": str(intended_fiducials_path),
             "settings_file": describe_config_source(config_path),
+            "Barcode check": barcode_status,
             "target_radius": target_radius,
         },
         extra_notes=caveat,
@@ -782,6 +885,8 @@ def preview_main(argv: list[str] | None = None) -> None:
             config_path=args.config,
             output_dir=args.output_dir,
             target_radius=args.target_radius,
+            barcode=args.barcode,
+            ignore_barcode=args.ignore_barcode,
         )
         print_qc_report(report)
 
