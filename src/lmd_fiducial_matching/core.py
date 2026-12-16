@@ -1013,8 +1013,17 @@ def save_transform(
         },
         "metadata": metadata,
     }
-    with open(path, "w") as f:
-        yaml.safe_dump(data, f, default_flow_style=False, sort_keys=False)
+    # Explicit UTF-8, and allow_unicode=True so a non-ASCII character is
+    # written as itself (readable) rather than as a YAML escape, on every
+    # machine regardless of the operating system's default code page.
+    with open(path, "w", encoding="utf-8") as f:
+        yaml.safe_dump(
+            data,
+            f,
+            default_flow_style=False,
+            sort_keys=False,
+            allow_unicode=True,
+        )
 
 
 def load_transform(path: str | Path) -> tuple[TransformResult, dict[str, Any]]:
@@ -1022,7 +1031,7 @@ def load_transform(path: str | Path) -> tuple[TransformResult, dict[str, Any]]:
     save_transform, round-tripping exactly (matrix recovered as a numpy
     array, scale as a tuple).
     """
-    with open(path) as f:
+    with open(path, encoding="utf-8") as f:
         data = yaml.safe_load(f)
 
     t = data["transform"]

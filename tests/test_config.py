@@ -54,6 +54,28 @@ instruments:
     assert config["instruments"]["generic_csv"]["residual_rms_threshold"] == 3.0
 
 
+def test_load_config_reads_a_non_ascii_comment_as_utf8(tmp_path):
+    """Operators edit the config in a text editor and may type a micro sign
+    (or any non-ASCII character) in a comment. The file must be read as UTF-8
+    on every machine, not in the operating system's default code page, or
+    loading either fails or silently mangles the text.
+    """
+    config_path = tmp_path / "unicode_config.yaml"
+    config_path.write_bytes(
+        (
+            "# residual limit in \u00b5m\n"
+            "defaults:\n"
+            "  residual_rms_threshold: 2.5\n"
+            "instruments:\n"
+            "  palmrobo: {}\n"
+        ).encode("utf-8")
+    )
+
+    config = load_config(config_path)
+
+    assert config["defaults"]["residual_rms_threshold"] == 2.5
+
+
 def test_load_config_path_is_a_required_argument():
     """load_config has no built-in default config and no "omit path to
     use defaults" call path -- `path` is a required positional argument.

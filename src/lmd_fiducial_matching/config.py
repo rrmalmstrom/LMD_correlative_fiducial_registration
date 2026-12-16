@@ -50,7 +50,10 @@ def load_config(path: str | Path) -> dict[str, Any]:
     specific and actionable.
     """
     path = Path(path)
-    with open(path) as f:
+    # Explicit UTF-8: operators edit this file in a text editor and may type
+    # a non-ASCII character (e.g. a micro sign) in a comment. Never depend on
+    # the operating system's default code page.
+    with open(path, encoding="utf-8") as f:
         data = yaml.safe_load(f)
 
     if not isinstance(data, dict) or "defaults" not in data:

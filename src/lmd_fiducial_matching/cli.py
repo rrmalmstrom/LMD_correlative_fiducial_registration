@@ -166,6 +166,30 @@ def build_arg_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def ensure_utf8_console_output() -> None:
+    """Make printing the QC report safe on any terminal.
+
+    The report contains a micro sign. A terminal whose encoding cannot
+    represent it would otherwise make `print` raise UnicodeEncodeError in the
+    middle of a run (after the work is done, before the operator sees the
+    verdict). Reconfigure stdout/stderr to UTF-8, with `errors="replace"` as a
+    last resort so a character the terminal still cannot show becomes a
+    placeholder instead of crashing the run.
+
+    Best effort only: some environments replace stdout with an object that has
+    no `reconfigure` method (a test capture, an embedded console). That must
+    never stop the tool, so such streams are left alone.
+    """
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if reconfigure is None:
+            continue
+        try:
+            reconfigure(encoding="utf-8", errors="replace")
+        except (ValueError, OSError):
+            continue
+
+
 _RULE = "=" * 72
 
 
@@ -372,7 +396,9 @@ def run_registration(
         },
     )
     report_path = output_path.with_name(f"{output_path.stem}_qc_report.md")
-    report_path.write_text(report_text)
+    # Explicit UTF-8: the report contains a micro sign, and the file must read
+    # the same on every machine, not in the OS's default code page.
+    report_path.write_text(report_text, encoding="utf-8")
     print(f"\n\n{_RULE}\n  QC REPORT\n{_RULE}\n")
     print(report_text)
     print(f"\n{_RULE}\n  END OF QC REPORT\n{_RULE}\n")
@@ -471,6 +497,7 @@ def _run_cli(func) -> None:
 
 def main(argv: list[str] | None = None) -> None:
     """Entry point for the `lmd-register` console script."""
+    ensure_utf8_console_output()
     parser = build_arg_parser()
     args = parser.parse_args(argv)
 
@@ -707,7 +734,7 @@ def run_preview_qc(
         },
         extra_notes=caveat,
     )
-    (output_dir / "preview_qc_report.md").write_text(report_text)
+    (output_dir / "preview_qc_report.md").write_text(report_text, encoding="utf-8")
 
     return report_text
 
@@ -718,6 +745,7 @@ def preview_main(argv: list[str] | None = None) -> None:
     + a combined multi-page QC plots PDF to --output-dir, and prints the
     same report to the terminal.
     """
+    ensure_utf8_console_output()
     parser = build_preview_arg_parser()
     args = parser.parse_args(argv)
 

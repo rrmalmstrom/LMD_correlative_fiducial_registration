@@ -666,6 +666,104 @@ def test_run_registration_always_produces_plots_and_qc_report(tmp_path):
     assert "output_plots.pdf" in report_text
 
 
+def test_qc_report_file_is_written_as_utf8_bytes(tmp_path):
+    """The QC report contains the micro sign (in 'µm'). The file must be
+    written as UTF-8 explicitly, not in the operating system's default code
+    page, so it reads the same on every machine. Checked at the BYTE level:
+    UTF-8 encodes the micro sign as C2 B5, whereas cp1252 would write the
+    single byte B5.
+    """
+    lmd_fiducials_path = FIXTURES_DIR / "palmrobo_matching_generic_instrument.txt"
+    intended_fiducials_path = tmp_path / "intended.txt"
+    intended_fiducials_path.write_text(lmd_fiducials_path.read_text())
+    instrument_path = FIXTURES_DIR / "generic_instrument.csv"
+    config_path = _write_config(tmp_path)
+    output_path = tmp_path / "output.txt"
+
+    run_registration(
+        lmd_fiducials_path=lmd_fiducials_path,
+        instrument_path=instrument_path,
+        instrument_type="generic_csv",
+        intended_fiducials_path=intended_fiducials_path,
+        config_path=config_path,
+        output_path=output_path,
+        target_radius=15,
+        prompt_fn=lambda message: True,
+    )
+
+    raw = (tmp_path / "output_qc_report.md").read_bytes()
+    assert "\u00b5".encode("utf-8") in raw
+    raw.decode("utf-8")  # must not raise
+
+
+def test_preview_qc_report_file_is_written_as_utf8_bytes(tmp_path):
+    intended_fiducials_path = FIXTURES_DIR / "palmrobo_matching_generic_instrument.txt"
+    instrument_path = FIXTURES_DIR / "generic_instrument.csv"
+    config_path = _write_config(tmp_path)
+    output_dir = tmp_path / "preview_out"
+
+    run_preview_qc(
+        instrument_path=instrument_path,
+        instrument_type="generic_csv",
+        intended_fiducials_path=intended_fiducials_path,
+        config_path=config_path,
+        output_dir=output_dir,
+        target_radius=15,
+        prompt_fn=lambda message: True,
+    )
+
+    raw = (output_dir / "preview_qc_report.md").read_bytes()
+    assert "\u00b5".encode("utf-8") in raw
+    raw.decode("utf-8")  # must not raise
+
+
+def test_ensure_utf8_console_output_survives_an_ascii_only_terminal(monkeypatch):
+    """If the terminal's encoding cannot represent the micro sign (an old or
+    misconfigured console), printing the QC report must not crash and must not
+    garble silently. `ensure_utf8_console_output` reconfigures stdout/stderr
+    to UTF-8 (with errors replaced as a last resort) before anything prints.
+    """
+    import io
+    import sys
+
+    from lmd_fiducial_matching.cli import ensure_utf8_console_output
+
+    fake_stdout = io.TextIOWrapper(io.BytesIO(), encoding="ascii", errors="strict")
+    fake_stderr = io.TextIOWrapper(io.BytesIO(), encoding="ascii", errors="strict")
+    monkeypatch.setattr(sys, "stdout", fake_stdout)
+    monkeypatch.setattr(sys, "stderr", fake_stderr)
+
+    ensure_utf8_console_output()
+
+    print("residual 0.5 \u00b5m")  # would raise UnicodeEncodeError if still ascii
+    sys.stdout.flush()
+    assert "\u00b5".encode("utf-8") in fake_stdout.buffer.getvalue()
+
+
+def test_ensure_utf8_console_output_tolerates_streams_that_cannot_be_reconfigured(
+    monkeypatch,
+):
+    """Some environments replace stdout with an object that has no
+    `reconfigure` method (for example a test capture or an embedded console).
+    That must never crash the tool; it is a best-effort convenience.
+    """
+    import sys
+
+    from lmd_fiducial_matching.cli import ensure_utf8_console_output
+
+    class _NoReconfigure:
+        def write(self, text):
+            return len(text)
+
+        def flush(self):
+            pass
+
+    monkeypatch.setattr(sys, "stdout", _NoReconfigure())
+    monkeypatch.setattr(sys, "stderr", _NoReconfigure())
+
+    ensure_utf8_console_output()  # must not raise
+
+
 def test_run_registration_produces_qc_report_even_when_qc_fails(tmp_path):
     """The QC report (and plots) must still be written even when the run
     overall fails QC -- the report's whole purpose is explaining WHY it
@@ -1050,7 +1148,11 @@ def test_interactive_prompt_parses_answers_and_separates_output(monkeypatch, cap
 # non-zero -- no Python traceback.
 # ---------------------------------------------------------------------------
 
-_D3 = Path(__file__).resolve().parent.parent / "test_input_files" / "refiducialcoordinates_3"
+_D3 = (
+    Path(__file__).resolve().parent.parent
+    / "test_input_files"
+    / "refiducialcoordinates_3"
+)
 _EXAMPLE_CONFIG = (
     Path(__file__).resolve().parent.parent / "config" / "qc_thresholds.example.yaml"
 )

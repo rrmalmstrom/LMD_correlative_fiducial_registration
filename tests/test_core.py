@@ -865,6 +865,26 @@ def test_save_and_load_transform_round_trips_flip_detected_true(tmp_path):
     assert loaded_metadata == {"note": "mirrored instrument"}
 
 
+def test_save_and_load_transform_round_trips_non_ascii_metadata_as_utf8(tmp_path):
+    """Saved transforms are plain text read back on possibly different
+    machines; non-ASCII metadata (e.g. a micro sign in a note) must be written
+    and read as UTF-8 explicitly, never in the operating system's default code
+    page. safe_dump escapes non-ASCII by default, which would hide the problem,
+    so this checks the FILE BYTES are valid UTF-8 containing the real character
+    and that it loads back identical.
+    """
+    transform = _mk_sample_transform()
+    path = tmp_path / "unicode_transform.yaml"
+    metadata = {"note": "residual 0.5 \u00b5m"}
+
+    save_transform(transform, metadata, path)
+
+    raw = path.read_bytes()
+    assert "\u00b5".encode("utf-8") in raw
+    _, loaded_metadata = load_transform(path)
+    assert loaded_metadata == metadata
+
+
 def test_save_transform_writes_a_yaml_file(tmp_path):
     transform = _mk_sample_transform()
     path = tmp_path / "out.yaml"

@@ -166,6 +166,42 @@ def test_detect_generic_csv_false_on_non_matching_fixture():
     assert detect_generic_csv(FIXTURES_DIR / "palmrobo_fiducials_only.txt") is False
 
 
+def test_generic_csv_with_utf8_bom_is_parsed_and_detected(tmp_path):
+    """Excel (and some other tools) save a CSV with a UTF-8 byte-order mark
+    at the very start. Without BOM handling, the first header cell reads as
+    '\\ufeffname', so detect_generic_csv rejects the file and DictReader
+    cannot find the 'name' column. Reading as utf-8-sig removes the mark.
+    """
+    path = tmp_path / "with_bom.csv"
+    path.write_bytes(b"\xef\xbb\xbfname,x,y\nFID0,10,20\nROI_0,1.5,2.5\n")
+
+    assert detect_generic_csv(path) is True
+    points = parse_generic_csv(path)
+    assert [p.name for p in points] == ["FID0", "ROI_0"]
+    assert points[1].x == pytest.approx(1.5)
+
+
+def test_generic_csv_without_bom_still_works_after_bom_handling(tmp_path):
+    """Regression guard: handling a BOM must not break an ordinary file."""
+    path = tmp_path / "no_bom.csv"
+    path.write_bytes(b"name,x,y\nFID0,10,20\n")
+
+    assert detect_generic_csv(path) is True
+    assert parse_generic_csv(path)[0].name == "FID0"
+
+
+def test_generic_csv_reads_non_ascii_names_as_utf8(tmp_path):
+    """A name with a non-ASCII character must be read as UTF-8 on every
+    machine, not in whatever code page the operating system defaults to.
+    (The writer later refuses to WRITE such a name -- that is deliberate --
+    but the parser must still read it faithfully so the error is clear.)
+    """
+    path = tmp_path / "unicode_name.csv"
+    path.write_bytes("name,x,y\nROI_caf\u00e9,1,2\n".encode("utf-8"))
+
+    assert parse_generic_csv(path)[0].name == "ROI_caf\u00e9"
+
+
 # ---------------------------------------------------------------------------
 # 2.2 Instrument registry + select_parser()
 # ---------------------------------------------------------------------------

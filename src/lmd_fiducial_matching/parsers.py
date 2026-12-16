@@ -478,7 +478,11 @@ def parse_generic_csv(path: str | Path) -> list[Point]:
     Raises FileNotFoundError if the file doesn't exist (propagated as-is).
     """
     path = Path(path)
-    with open(path, newline="") as f:
+    # utf-8-sig: read as UTF-8 and silently drop a leading byte-order mark if
+    # present (Excel adds one), so the first header cell is "name", not
+    # "\ufeffname". Also makes the encoding explicit instead of depending on
+    # the operating system's default code page.
+    with open(path, newline="", encoding="utf-8-sig") as f:
         reader = csv.DictReader(f)
         points = [
             Point(
@@ -500,7 +504,8 @@ def detect_generic_csv(path: str | Path) -> bool:
     Never raises on a malformed/empty/unreadable file -- returns False.
     """
     try:
-        with open(path, newline="") as f:
+        # utf-8-sig for the same reason as parse_generic_csv: tolerate a BOM.
+        with open(path, newline="", encoding="utf-8-sig") as f:
             first_line = f.readline()
     except (FileNotFoundError, OSError, UnicodeDecodeError):
         return False
