@@ -37,6 +37,7 @@ from lmd_fiducial_matching.config import (
     shipped_config_path,
 )
 from lmd_fiducial_matching.core import (
+    BarcodeProblem,
     apply_transform,
     check_barcode_in_filenames,
     check_barcode_is_safe,
@@ -110,7 +111,7 @@ def verify_barcode(
       a ValueError naming each offending file stops the run.
     """
     if barcode is not None and ignore_barcode:
-        raise ValueError(
+        raise BarcodeProblem(
             "Barcode: give either a barcode or ignore the check, not both."
         )
     if ignore_barcode:
@@ -121,7 +122,7 @@ def verify_barcode(
         return "IGNORED (files NOT verified to belong to one slide)"
     if barcode is None:
         if required:
-            raise ValueError(
+            raise BarcodeProblem(
                 "Barcode: a barcode is required. Give --barcode TEXT, or "
                 "--ignore-barcode to skip the check on purpose."
             )
@@ -588,6 +589,7 @@ def _run_cli(func) -> None:
     except (
         OperatorStop,
         QCFailed,
+        BarcodeProblem,
         KeyboardInterrupt,
         EOFError,
         FileNotFoundError,

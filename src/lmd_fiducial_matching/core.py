@@ -43,6 +43,16 @@ class OperatorStop(RuntimeError):
         self.detail = detail
 
 
+class BarcodeProblem(ValueError):
+    """The barcode is missing, unsafe, contradictory, or not in a file name.
+
+    Still a ValueError, so existing callers and tests keep working, but the
+    command-line entry points catch it specifically and end with one short,
+    plain "Stopped: ..." message instead of a Python traceback. `str(exc)` is
+    that message.
+    """
+
+
 # ---------------------------------------------------------------------------
 # Barcode check (plan Section 1.2.4, barcode part)
 # ---------------------------------------------------------------------------
@@ -68,28 +78,28 @@ def check_barcode_is_safe(barcode) -> str:
     refused, with one message that names the barcode problem.
     """
     if not isinstance(barcode, str):
-        raise ValueError(
+        raise BarcodeProblem(
             f"Barcode must be text, but got {type(barcode).__name__} ({barcode!r})."
         )
     trimmed = barcode.strip()
     if not trimmed:
-        raise ValueError("Barcode is empty. Type or scan the slide's barcode.")
+        raise BarcodeProblem("Barcode is empty. Type or scan the slide's barcode.")
     if len(trimmed) > MAX_BARCODE_LENGTH:
-        raise ValueError(
+        raise BarcodeProblem(
             f"Barcode is too long ({len(trimmed)} characters; the limit is "
             f"{MAX_BARCODE_LENGTH})."
         )
     bad = sorted({ch for ch in trimmed if ch not in _SAFE_BARCODE_CHARACTERS})
     if bad:
         shown = " ".join(repr(ch) for ch in bad)
-        raise ValueError(
+        raise BarcodeProblem(
             f"Barcode {trimmed!r} contains character(s) that are not allowed: "
             f"{shown}. Use only letters, digits, '_', '-' and '.'."
         )
     if trimmed.startswith((".", "-")):
-        raise ValueError(f"Barcode {trimmed!r} must not start with '.' or '-'.")
+        raise BarcodeProblem(f"Barcode {trimmed!r} must not start with '.' or '-'.")
     if ".." in trimmed:
-        raise ValueError(f"Barcode {trimmed!r} must not contain '..'.")
+        raise BarcodeProblem(f"Barcode {trimmed!r} must not contain '..'.")
     return trimmed
 
 
@@ -105,14 +115,14 @@ def check_barcode_in_filenames(barcode: str, files: dict[str, str]) -> None:
     """
     barcode = check_barcode_is_safe(barcode)
     if not files:
-        raise ValueError("Barcode check was asked to check no files at all.")
+        raise BarcodeProblem("Barcode check was asked to check no files at all.")
     missing = []
     for role, path in files.items():
         name = Path(str(path)).name
         if barcode not in name:
             missing.append(f"  - {role}: file name '{name}'")
     if missing:
-        raise ValueError(
+        raise BarcodeProblem(
             f"Barcode check failed: the barcode '{barcode}' is not in the file "
             "name of:\n"
             + "\n".join(missing)

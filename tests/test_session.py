@@ -21,7 +21,7 @@ import sys
 import pytest
 
 from lmd_fiducial_matching.cli import QCFailed
-from lmd_fiducial_matching.core import OperatorStop
+from lmd_fiducial_matching.core import BarcodeProblem, OperatorStop
 from lmd_fiducial_matching.session import RunOutput, run_captured, stop_message
 
 # ---------------------------------------------------------------------------
@@ -70,6 +70,34 @@ def test_stop_message_missing_file_without_a_filename_still_works():
     text, code = stop_message(FileNotFoundError("plain message"))
     assert code == 1
     assert "could not find the file" in text
+
+
+def test_stop_message_barcode_problem_is_short_and_has_no_traceback_wording():
+    problem = BarcodeProblem(
+        "Barcode check failed: the barcode 'X' is not in the file name of:\n"
+        "  - instrument: file name 'a.txt'\n"
+        "These files may belong to a different slide. Nothing was done."
+    )
+    text, code = stop_message(problem)
+    assert code == 1
+    assert text.startswith("Stopped: Barcode check failed")
+    assert "'a.txt'" in text
+    assert text.endswith("Nothing was done.")
+    assert "Traceback" not in text
+
+
+def test_barcode_problem_is_still_a_value_error():
+    """Existing callers and tests that expect ValueError keep working."""
+    assert issubclass(BarcodeProblem, ValueError)
+
+
+def test_run_captured_turns_a_barcode_problem_into_text_and_exit_code_1():
+    def body():
+        raise BarcodeProblem("Barcode: a barcode is required.")
+
+    out = run_captured(body)
+    assert out.exit_code == 1
+    assert "Stopped: Barcode: a barcode is required." in out.text
 
 
 @pytest.mark.parametrize(
