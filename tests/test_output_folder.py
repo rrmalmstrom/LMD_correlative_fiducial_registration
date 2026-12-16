@@ -76,10 +76,14 @@ def test_empty_path_is_refused(empty):
         prepare_output_folder(empty)
 
 
-@pytest.mark.parametrize("not_text", [None, 5, Path("x")])
+@pytest.mark.parametrize("not_text", [None, 5, 1.5, ["a"], {"a": 1}])
 def test_a_non_text_path_is_refused(not_text):
     with pytest.raises(OutputFolderProblem):
         prepare_output_folder(not_text)
+
+
+def test_a_ready_made_path_object_is_accepted_like_the_same_text(tmp_path):
+    assert prepare_output_folder(tmp_path / "x") == (tmp_path / "x").resolve()
 
 
 @pytest.mark.parametrize("bad", ["a\x00b", "a\x01b", "res\nults"])

@@ -72,6 +72,10 @@ def prepare_output_folder(typed) -> Path:
     import os
     import tempfile
 
+    if isinstance(typed, Path):
+        # Program code (and the tests) may pass a ready-made Path; treat it
+        # exactly like the same text typed by an operator.
+        typed = str(typed)
     if not isinstance(typed, str):
         raise OutputFolderProblem(
             f"Output folder must be text, but got {type(typed).__name__} ({typed!r})."
