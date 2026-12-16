@@ -82,7 +82,9 @@ def test_every_runtime_dependency_is_in_environment_yml_with_same_constraint():
     problems = []
     for name, constraint in runtime.items():
         if name not in environment:
-            problems.append(f"{name}: in pyproject.toml but missing from environment.yml")
+            problems.append(
+                f"{name}: in pyproject.toml but missing from environment.yml"
+            )
         elif environment[name] != constraint:
             problems.append(
                 f"{name}: pyproject.toml says {constraint!r}, "
