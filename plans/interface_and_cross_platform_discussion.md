@@ -274,6 +274,19 @@ terminal or a browser; it receives a VALIDATED answer.
 - Rule 2: no silent defaults; a question with no answer (page closed, blank
   box) counts as a stop (OperatorStop), never an assumed answer.
 
+SIMPLIFICATION (2026-12-16, operator's direction, supersedes the "question as
+data" design in the REVISION above): NO new prompt/validation module. The page
+only has to behave like the command line: show the question text, hand back
+exactly what the operator typed (as `input()` does), and let each question
+apply its own rule to that text where it asks. The three existing yes/no
+questions keep working as they do now (`prompt_fn(message) -> bool`), so
+nothing in core.py or the existing tests changes. When the first question that
+needs a number or text appears, handle the typed text for that question at that
+point. Still binding: a blank or missing answer is a stop (OperatorStop), never
+an assumed answer. Known existing exception, left as is and flagged for a later
+decision: the second out-of-bounds question treats a blank answer as "exclude".
+So item 8 (general prompt mechanism) needs no code now.
+
 ## DECISION (2026-12-16): outputs
 
 - The GUI is for RUNNING the tool, not for browsing results. Operators do not
