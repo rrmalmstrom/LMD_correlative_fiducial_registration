@@ -313,7 +313,10 @@ def test_preview_without_a_barcode_runs_and_report_says_not_checked(tmp_path):
 
 def test_preview_with_a_matching_barcode_passes_and_says_so(tmp_path):
     _preview(tmp_path, "S001_scope.txt", barcode="S001")
-    report = (tmp_path / "preview" / "preview_qc_report.md").read_text(encoding="utf-8")
+    # with a barcode the report name starts with it (item 12)
+    report = (tmp_path / "preview" / "S001_preview_qc_report.md").read_text(
+        encoding="utf-8"
+    )
     assert "barcode check: passed" in report.lower()
 
 

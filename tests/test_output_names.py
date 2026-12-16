@@ -244,6 +244,49 @@ def test_existing_output_path_behaviour_is_unchanged(tmp_path):
     ]
 
 
+def test_preview_with_a_barcode_prefixes_both_output_files(tmp_path):
+    from lmd_fiducial_matching.cli import run_preview_qc
+
+    instrument = _copy(_D3 / "20261211_ROI_marks.txt", tmp_path / "S001_scope.txt")
+    run_preview_qc(
+        instrument_path=instrument,
+        instrument_type="palmrobo",
+        intended_fiducials_path=_D3 / "20261211_fiducial_measurement1.txt",
+        config_path=None,
+        output_dir=tmp_path / "preview",
+        target_radius=15,
+        prompt_fn=lambda message: True,
+        barcode="S001",
+    )
+    assert sorted(p.name for p in (tmp_path / "preview").iterdir()) == [
+        "S001_preview_plots.pdf",
+        "S001_preview_qc_report.md",
+    ]
+    report = (tmp_path / "preview" / "S001_preview_qc_report.md").read_text(
+        encoding="utf-8"
+    )
+    assert "S001_preview_plots.pdf" in report
+
+
+def test_preview_without_a_barcode_keeps_the_fixed_names(tmp_path):
+    from lmd_fiducial_matching.cli import run_preview_qc
+
+    instrument = _copy(_D3 / "20261211_ROI_marks.txt", tmp_path / "scope.txt")
+    run_preview_qc(
+        instrument_path=instrument,
+        instrument_type="palmrobo",
+        intended_fiducials_path=_D3 / "20261211_fiducial_measurement1.txt",
+        config_path=None,
+        output_dir=tmp_path / "preview",
+        target_radius=15,
+        prompt_fn=lambda message: True,
+    )
+    assert sorted(p.name for p in (tmp_path / "preview").iterdir()) == [
+        "preview_plots.pdf",
+        "preview_qc_report.md",
+    ]
+
+
 def test_main_with_output_dir_and_barcode_end_to_end(tmp_path, monkeypatch):
     lmd = _copy(_D3 / "20261211_fiducial_measurement2.txt", tmp_path / "S001_lmd.txt")
     instrument = _copy(_D3 / "20261211_ROI_marks.txt", tmp_path / "S001_scope.txt")

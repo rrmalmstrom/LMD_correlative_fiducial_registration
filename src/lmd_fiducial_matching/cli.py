@@ -861,7 +861,8 @@ def run_preview_qc(
         },
     )
 
-    plots_pdf_path = output_dir / "preview_plots.pdf"
+    names = output_names(output_dir, None if ignore_barcode else barcode, "preview")
+    plots_pdf_path = names.plots
     save_qc_plots_pdf(
         lmd_fiducials=intended_fiducials,
         predicted_fiducials=predicted_fiducials,
@@ -897,7 +898,7 @@ def run_preview_qc(
         },
         extra_notes=caveat,
     )
-    (output_dir / "preview_qc_report.md").write_text(report_text, encoding="utf-8")
+    names.report.write_text(report_text, encoding="utf-8")
 
     return report_text
 
