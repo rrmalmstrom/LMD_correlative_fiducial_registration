@@ -1,5 +1,28 @@
 # HANDOFF: current state and remaining work
 
+## HOW TO COMMUNICATE WITH THE OPERATOR (READ FIRST, added 2026-12-16)
+
+The operator could NOT see most of the agent's ordinary text replies in the
+VS Code chat panel (Zoo Code). Only the text inside an `ask_followup_question`
+box reliably reached them. They became very frustrated after repeatedly asking
+questions that seemed to be ignored. Follow these rules:
+
+1. Put EVERY answer to the operator in the `ask_followup_question` question
+   text. Do not rely on ordinary assistant text, and never write anything
+   important only there.
+2. When the operator asks something, ANSWER IT FIRST, in full, inside that
+   box. Do not run commands or edit files in the same turn unless they told
+   you to. Rejected commands mean "talk to me first".
+3. Ask at most one question, only after the answer, and only if really needed.
+   The suggested replies are options only; they are not the answer.
+4. Plain, short language. No jargon. If they say they do not understand, say it
+   again more simply instead of asking a new question.
+5. When the operator proposes a change of plan, discuss it (is it better? any
+   problem? simpler or more complicated?) before acting.
+6. Give the exact text to paste for any terminal command, INSIDE the box, and
+   say exactly what success looks like. Never assume they saw it elsewhere.
+7. Never use `attempt_completion`; this is an interactive session.
+
 Written 2026-12-16 so a new agent can continue. Read this first, then
 `plans/interface_and_cross_platform_discussion.md` (the full decisions record).
 

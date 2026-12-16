@@ -274,6 +274,12 @@ terminal or a browser; it receives a VALIDATED answer.
 - Rule 2: no silent defaults; a question with no answer (page closed, blank
   box) counts as a stop (OperatorStop), never an assumed answer.
 
+SIMPLIFICATION (2026-12-16, operator's direction): item 9 ("one entry point")
+needs NO new engine code. The page looks at what the operator filled in when
+Run is pressed: LMD fiducials file given -> call the existing run_registration;
+not given -> call the existing run_preview_qc. That choice is a few lines in the
+page layer (item 16). The two terminal commands are unchanged.
+
 SIMPLIFICATION (2026-12-16, operator's direction, supersedes the "question as
 data" design in the REVISION above): NO new prompt/validation module. The page
 only has to behave like the command line: show the question text, hand back
