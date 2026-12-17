@@ -72,6 +72,27 @@ def test_main_prints_the_address_opens_the_browser_and_restart_ends_it(
     assert result["code"] == RESTART_EXIT_CODE
 
 
+def test_quit_ends_main_with_a_normal_exit_code_not_the_restart_code(monkeypatch):
+    """The Quit button ends the program normally (code 0), so the launcher stops
+    instead of looping back for the next slide."""
+    import http.client
+
+    opened = []
+    thread, result = _run_main_in_thread(monkeypatch, opened)
+    assert _wait(lambda: opened), "the browser was not asked to open"
+    host_port, _, path = opened[0][len("http://") :].partition("/")
+    host, port = host_port.split(":")
+    connection = http.client.HTTPConnection(host, int(port), timeout=2)
+    connection.request("POST", "/" + path + "quit")
+    assert connection.getresponse().status == 200
+    connection.close()
+
+    thread.join(timeout=3)
+    assert not thread.is_alive(), "main did not end after Quit"
+    assert result["code"] == 0
+    assert result["code"] != RESTART_EXIT_CODE
+
+
 def test_main_works_when_the_browser_cannot_be_opened(monkeypatch, capsys):
     """No browser (or it fails): the address is still printed and the server
     keeps running; the operator can open the address by hand."""

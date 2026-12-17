@@ -53,11 +53,13 @@ class _Page:
     def __init__(self, engine, token="tok123"):
         self.token = token
         self.restarted = threading.Event()
+        self.quit_requested = threading.Event()
         self.manager = RunManager(engine=engine)
         self.server = make_server(
             token=token,
             manager=self.manager,
             on_restart=self.restarted.set,
+            on_quit=self.quit_requested.set,
         )
         self.thread = threading.Thread(
             target=lambda: self.server.serve_forever(poll_interval=0.01), daemon=True
@@ -185,7 +187,7 @@ def test_without_the_right_token_nothing_is_served(make_page, path):
     assert b"<form" not in body.lower()
 
 
-@pytest.mark.parametrize("what", ["state", "run", "answer", "restart"])
+@pytest.mark.parametrize("what", ["state", "run", "answer", "restart", "quit"])
 def test_actions_without_the_token_are_refused_and_do_nothing(make_page, what):
     ran = []
     page = make_page(engine=lambda plan, paths, ask: ran.append(1))
@@ -196,6 +198,7 @@ def test_actions_without_the_token_are_refused_and_do_nothing(make_page, what):
     assert status == 404
     assert ran == []
     assert not page.restarted.is_set()
+    assert not page.quit_requested.is_set()
 
 
 def test_the_token_is_random_per_server_when_not_given():
@@ -357,6 +360,65 @@ def test_the_restart_button_ends_the_program_for_the_launcher(make_page):
     status, _, _ = page.request("POST", "/tok123/restart")
     assert status == 200
     assert page.restarted.wait(_WAIT)
+
+
+# ---------------------------------------------------------------------------
+# the Quit button and the output-folder helper text
+# ---------------------------------------------------------------------------
+
+
+def test_the_quit_button_ends_the_program_when_nothing_is_running(make_page):
+    page = make_page()
+    status, _, _ = page.request("POST", "/tok123/quit")
+    assert status == 200
+    assert page.quit_requested.wait(_WAIT)
+    assert not page.restarted.is_set()  # quitting is NOT a restart
+
+
+def test_quit_is_post_only(make_page):
+    page = make_page()
+    assert page.get("/tok123/quit")[0] == 405
+    assert not page.quit_requested.is_set()
+
+
+def test_quit_is_refused_while_a_question_waits_and_the_run_goes_on(make_page):
+    """Never kill a run half way: a quit while a run is going (or asking) is
+    refused with a plain sentence, and the run stays as it was."""
+    page = make_page(engine=lambda plan, paths, ask: ask("Proceed?"))
+    page.post_run(_fields(), _files())
+    assert page.wait_for(lambda s: s["status"] == "asking")
+    status, _, body = page.request("POST", "/tok123/quit")
+    assert status == 409
+    assert "running" in json.loads(body)["problem"].lower()
+    assert not page.quit_requested.is_set()
+    assert page.state()["status"] == "asking"  # the question is still open
+
+
+def test_quit_is_allowed_after_a_finished_or_a_stopped_run(make_page):
+    page = make_page()
+    page.post_run(_fields(), _files())
+    assert page.wait_for(lambda s: s["status"] == "done")
+    assert page.request("POST", "/tok123/quit")[0] == 200
+    assert page.quit_requested.wait(_WAIT)
+
+
+def test_the_page_has_a_quit_button_that_asks_first(make_page):
+    text = make_page().get("/tok123/")[2].decode("utf-8")
+    assert 'id="quit"' in text
+    assert "Quit the tool" in text
+    assert "confirm(" in text  # a clear yes is needed; never one stray click
+
+
+def test_the_page_explains_how_to_get_a_folder_path_in_finder(make_page):
+    """The output folder cannot be picked with a browser dialog (a web page is
+    never told a folder's real path), so the page spells out the Finder steps."""
+    text = make_page().get("/tok123/")[2].decode("utf-8")
+    assert "Option" in text
+    assert "Pathname" in text
+    assert "Copy" in text
+    assert 'id="output_dir"' in text  # the box itself is unchanged
+    # the tool must not pre-fill any folder for the operator
+    assert 'id="output_dir" name="output_dir" type="text" value=' not in text
 
 
 def test_other_methods_and_paths_under_the_token_are_refused(make_page):

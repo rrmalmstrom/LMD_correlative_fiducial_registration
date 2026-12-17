@@ -243,7 +243,12 @@ estimate based on the etched positions, not the final measured ones.
 file chosen means Register mode, none means Preview mode; the banner says
 which). Everything runs on your own computer: the server listens on `127.0.0.1`
 only, every address contains a random per-run code, and nothing is uploaded
-anywhere. The black text panel shows exactly what the command line would print
+anywhere. The output folder cannot be picked with a folder window (a web page is never
+told a folder's real path), so the page shows the Finder steps for copying the path
+(right-click the folder, hold Option, "Copy ... as Pathname", paste); nothing is
+pre-filled. **Quit the tool** (bottom of the page, asks for confirmation, refused while a
+run is going) ends the program normally, so the launcher does not start it again.
+The black text panel shows exactly what the command line would print
 (starting with the Version line), questions appear with Yes / No buttons, and a
 question nobody answers never counts as yes. After a successful run the form is
 locked ("one run per start"); **Restart for next slide** ends the program with exit

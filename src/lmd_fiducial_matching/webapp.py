@@ -117,7 +117,15 @@ _PAGE_TEMPLATE = """<!DOCTYPE html>
   <legend>Results</legend>
   <label for="output_dir">Output folder (type or paste the folder path)</label>
   <input id="output_dir" name="output_dir" type="text">
-  <div class="small">On a Mac you can drag the folder from Finder into this box.</div>
+  <div class="small">A web page cannot open a folder chooser that tells the tool where
+    the folder really is, so the path must be pasted here. The easy way on a Mac:
+    <ol>
+      <li>In Finder, find the folder where the results should go (make a new folder first if needed).</li>
+      <li>Right-click the folder, then HOLD DOWN the <b>Option</b> key. The menu item
+        "Copy" changes to <b>Copy "&lt;folder name&gt;" as Pathname</b>. Click it.</li>
+      <li>Click in the box above and paste (Command + V).</li>
+    </ol>
+    You can also drag the folder from Finder into the box. The folder is created if it does not exist.</div>
 </fieldset>
 <div id="problem"></div>
 <button id="run" type="submit">Run</button>
@@ -132,6 +140,9 @@ _PAGE_TEMPLATE = """<!DOCTYPE html>
 <div id="afterrun" style="display:none">
   <button id="restart" type="button">Restart for next slide</button>
 </div>
+<hr>
+<button id="quit" type="button">Quit the tool</button>
+<div id="quitnote" class="small"></div>
 <script>
 const BASE = "__BASE__";
 const $ = (id) => document.getElementById(id);
@@ -192,7 +203,25 @@ $("restart").addEventListener("click", async () => {
   $("panel").textContent = "Restarting. You can close this tab; the launcher opens a new page.";
 });
 
+// Quit: needs a clear yes (never one stray click), and the program refuses
+// while a run is going, so a run is never cut off half way.
+$("quit").addEventListener("click", async () => {
+  if (!confirm("Quit the tool? The page will stop working and the program will end.")) return;
+  const r = await fetch(BASE + "quit", { method: "POST" });
+  if (r.ok) {
+    $("quitnote").textContent = "The tool has stopped. You can close this tab.";
+    $("quit").disabled = true;
+    quitting = true;
+  } else {
+    let msg = "The tool could not be stopped.";
+    try { msg = (await r.json()).problem; } catch (_) {}
+    $("quitnote").textContent = msg;
+  }
+});
+
+let quitting = false;
 async function poll() {
+  if (quitting) return;
   try {
     const r = await fetch(BASE + "state");
     const s = await r.json();
@@ -208,7 +237,7 @@ async function poll() {
     if (asking && !wasShown) $("answer_text").focus();
     const running = s.status === "running" || s.status === "asking";
     const frozen = s.locked || running;
-    document.querySelectorAll("#form input, #form select, #run").forEach((el) => {
+    document.querySelectorAll("#form input, #form select, #form #run").forEach((el) => {
       el.disabled = frozen;
     });
     $("afterrun").style.display = s.locked ? "block" : "none";
@@ -247,6 +276,7 @@ class _Server(HTTPServer):
     token: str
     manager: RunManager
     on_restart: Callable[[], None]
+    on_quit: Callable[[], None]
 
 
 class _Handler(BaseHTTPRequestHandler):
@@ -320,7 +350,7 @@ class _Handler(BaseHTTPRequestHandler):
                 "text/plain; charset=utf-8",
                 mode_banner(has_lmd).encode("utf-8"),
             )
-        elif route in ("run", "answer", "restart"):
+        elif route in ("run", "answer", "restart", "quit"):
             self._refuse(405, "This request type is not allowed.")
         else:
             self._refuse(404, "Not found.")
@@ -338,8 +368,24 @@ class _Handler(BaseHTTPRequestHandler):
         elif route == "restart":
             self._json(200, {"ok": True})
             self.server.on_restart()
+        elif route == "quit":
+            self._post_quit()
         else:
             self._refuse(404, "Not found.")
+
+    def _post_quit(self) -> None:
+        """End the program, but never in the middle of a run: while a run is
+        going or a question is waiting, the request is refused in plain words
+        and nothing changes."""
+        if self.server.manager.state()["status"] in ("running", "asking"):
+            self._problem(
+                409,
+                "A run is still running. Wait for it to finish (or answer the "
+                "question), then quit.",
+            )
+            return
+        self._json(200, {"ok": True})
+        self.server.on_quit()
 
     def _post_run(self) -> None:
         body = self._read_body(MAX_UPLOAD_BYTES)
@@ -397,6 +443,7 @@ def make_server(
     token: str | None = None,
     manager: RunManager | None = None,
     on_restart: Callable[[], None] | None = None,
+    on_quit: Callable[[], None] | None = None,
 ) -> _Server:
     """Create (but do not start) the local server on a free port.
 
@@ -405,11 +452,14 @@ def make_server(
     `server.server_address`. A random token is made when none is given.
     `on_restart` is called when the operator presses "Restart for next slide"
     (the launcher, item 20, ends the program and starts it again).
+    `on_quit` is called when the operator presses "Quit the tool" and no run is
+    going (the program then ends normally, so the launcher does NOT start again).
     """
     server = _Server((LOCAL_ADDRESS, 0), _Handler)
     server.token = token if token is not None else secrets.token_urlsafe(24)
     server.manager = manager if manager is not None else RunManager(engine=real_engine)
     server.on_restart = on_restart if on_restart is not None else (lambda: None)
+    server.on_quit = on_quit if on_quit is not None else (lambda: None)
     return server
 
 
@@ -422,10 +472,11 @@ def page_address(server: _Server) -> str:
 def _wait_for_restart_or_close(
     server: _Server, restart_requested: threading.Event
 ) -> None:
-    """Serve until the operator presses "Restart for next slide" or closes the
-    program (Ctrl-C in the terminal window). The server runs in a helper
-    thread so this function can wait on the restart signal; a wait with a
-    timeout keeps Ctrl-C responsive."""
+    """Serve until `restart_requested` is set (the operator pressed "Restart
+    for next slide" or "Quit the tool"; `main` tells them apart) or the program
+    is closed (Ctrl-C in the terminal window). The server runs in a helper
+    thread so this function can wait on the signal; a wait with a timeout keeps
+    Ctrl-C responsive."""
     thread = threading.Thread(
         target=lambda: server.serve_forever(poll_interval=0.1), daemon=True
     )
@@ -448,8 +499,15 @@ def main(argv: list[str] | None = None) -> int:
     `RESTART_EXIT_CODE`, which the launcher treats as "update and start
     again"). The page and the terminal window show the same tool output.
     """
+    # One signal ends the waiting; which button set it decides the exit code.
+    stop_requested = threading.Event()
     restart_requested = threading.Event()
-    server = make_server(on_restart=restart_requested.set)
+
+    def on_restart() -> None:
+        restart_requested.set()
+        stop_requested.set()
+
+    server = make_server(on_restart=on_restart, on_quit=stop_requested.set)
     address = page_address(server)
     # flush=True everywhere: the tool now sits and waits, so text held back in
     # Python's buffer (it is buffered whenever the output is not a plain
@@ -468,7 +526,7 @@ def main(argv: list[str] | None = None) -> int:
             flush=True,
         )
     try:
-        _wait_for_restart_or_close(server, restart_requested)
+        _wait_for_restart_or_close(server, stop_requested)
     except KeyboardInterrupt:
         server.manager.abandon()
         print("\nStopped.", flush=True)

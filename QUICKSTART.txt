@@ -381,7 +381,11 @@ check for updates it says so and asks "Run the version you have (id, date)?";
 only y runs the old version.
 
 On the page: choose the files (or drag them onto the boxes), type the barcode
-(or tick "Ignore barcode check"), type the output folder, and press Run. If you
+(or tick "Ignore barcode check"), paste the output folder, and press Run. A web
+page cannot open a folder chooser that tells the tool where the folder is, so
+the page shows how to copy a folder's path: in Finder, right-click the folder,
+HOLD DOWN the Option key, click Copy "folder name" as Pathname, then click in the
+output box on the page and paste (Command + V). If you
 leave the LMD fiducials file empty it runs the preview check; with it, the full
 registration. After a SUCCESSFUL run the form is locked: press "Restart for
 next slide" to do the next slide (the launcher updates the tool and gives you a
@@ -389,12 +393,16 @@ clean form). A run that fails or that you stop leaves the form open so you can
 fix the input and try again. Reloading the page does nothing. The page can only
 be opened from this computer.
 
+To stop the tool when you are finished, press "Quit the tool" at the bottom of
+the page and confirm. It is refused while a run is still going. (Closing the
+Terminal window also stops it.)
+
 Without the launcher you can start the page yourself, with the environment on:
 
     lmd-web
 
-It prints the address to open. Close the Terminal window (or press Ctrl-C) to
-stop it.
+It prints the address to open. Press "Quit the tool" on the page, close the
+Terminal window, or press Ctrl-C to stop it.
 
 
 -------------------------------------------------------------------------

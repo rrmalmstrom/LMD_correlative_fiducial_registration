@@ -139,6 +139,15 @@ Built, NOT yet run by the operator:
   The launcher's "requirements changed, updating the setup" step has still NOT been seen on a
   real Mac (his Mac already had the commit because it was made there); the new-user tester's
   first run, or a later pull on another Mac, will show it.
+- OPERATOR REQUEST 2026-12-17 (built, NOT yet confirmed by him): (1) output folder: a web page
+  cannot learn a folder's real path, so no folder chooser; the Results box now shows the Finder
+  steps (right-click, hold Option, "Copy ... as Pathname", paste), nothing pre-filled, no
+  remembered folder (operator chose "option A, helper text"). (2) "Quit the tool" button at the
+  bottom of the page: asks `confirm()`, POST `/quit` (token-protected), refused with 409 while a
+  run is running or asking, otherwise `main()` ends with exit code 0 (NOT 75) so the launcher
+  prints "The tool has been closed. You can close this window." and stops. Tests added in
+  `tests/test_webapp_pages.py` and `tests/test_web_main.py`. Option B (a real Mac folder window
+  opened by the local program) was offered and NOT chosen; it can be built later if wanted.
 - CHECK K CONFIRMED (2026-12-17): a colleague followed `plans/new_user_test_checklist.md`
   (clone, `git checkout development`, environment, preview, register, `lmd-web`) and the operator
   reports "it worked fine" (no stuck points reported). Not covered by that test: the double-click

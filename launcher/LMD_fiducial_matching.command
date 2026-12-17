@@ -144,4 +144,5 @@ while true; do
   fi
   break
 done
+say "The tool has been closed. You can close this window."
 exit 0
