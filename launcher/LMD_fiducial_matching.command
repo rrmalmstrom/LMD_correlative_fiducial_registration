@@ -1,0 +1,133 @@
+#!/bin/bash
+# Double-click launcher for the LMD fiducial matching tool (macOS).
+#
+# What it does, in order:
+#   1. Finds conda (a double-clicked file does NOT inherit your shell setup,
+#      so it looks in the usual places itself).
+#   2. First time only: creates the tool's conda environment (needs internet,
+#      a few minutes).
+#   3. Every start: fetches the latest tool code from GitHub (the "main"
+#      branch). If that cannot be done, it says so and ASKS before running the
+#      version already installed. It never silently runs an old version.
+#   4. Starts the tool (it opens your browser). When you press "Restart for
+#      next slide" on the page, the tool ends with exit code 75 and this file
+#      goes back to step 3 so the next slide gets fresh code and a clean form.
+#
+# Plain messages only. If anything goes wrong the window stays open until you
+# press Enter, so the message can be read.
+#
+# Settings below can be overridden from the environment; the automatic tests
+# use that to run this file against a fake conda and a fake git folder.
+
+ENV_NAME="${LMD_ENV_NAME:-lmd-fiducial-matching}"
+BRANCH="${LMD_BRANCH:-main}"
+RESTART_CODE=75
+CONDA_LINK="https://docs.conda.io/en/latest/miniconda.html"
+
+# The folder this file lives in is the tool's folder's "launcher" folder; the
+# tool itself is one level up.
+SELF_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+TOOL_DIR="${LMD_TOOL_DIR:-$(cd "$SELF_DIR/.." && pwd)}"
+
+say() { printf '\n%s\n' "$*"; }
+
+wait_and_exit() {
+  # Keep the window open so the message can be read, then leave.
+  code="$1"
+  if [ -z "$LMD_NO_WAIT" ]; then
+    printf '\nPress Enter to close this window. '
+    read -r _
+  fi
+  exit "$code"
+}
+
+ask_yes_no() {
+  # ask_yes_no "question" -> returns 0 only for a clear yes.
+  printf '\n%s [y/N] ' "$1"
+  if [ -n "$LMD_ANSWER" ]; then
+    answer="$LMD_ANSWER"; echo "$answer"
+  else
+    read -r answer
+  fi
+  case "$answer" in y|Y|yes|YES|Yes) return 0 ;; *) return 1 ;; esac
+}
+
+# ---------------------------------------------------------------- 1. conda
+find_conda() {
+  # What `conda` on the PATH reports, then the usual install folders.
+  if [ -n "$LMD_CONDA" ] && [ -x "$LMD_CONDA" ]; then echo "$LMD_CONDA"; return 0; fi
+  if command -v conda >/dev/null 2>&1; then command -v conda; return 0; fi
+  for base in "$HOME/miniconda3" "$HOME/anaconda3" "$HOME/miniforge3" \
+              "$HOME/mambaforge" "/opt/miniconda3" "/opt/anaconda3" \
+              "/opt/homebrew/Caskroom/miniconda/base" \
+              "/opt/homebrew/Caskroom/miniforge/base" \
+              "/usr/local/Caskroom/miniconda/base" \
+              "/usr/local/Caskroom/miniforge/base"; do
+    if [ -x "$base/bin/conda" ]; then echo "$base/bin/conda"; return 0; fi
+  done
+  return 1
+}
+
+CONDA="$(find_conda)"
+if [ -z "$CONDA" ]; then
+  say "conda was not found on this computer."
+  say "The tool needs conda. Install Miniconda first:  $CONDA_LINK"
+  say "Then double-click this file again."
+  wait_and_exit 1
+fi
+
+# --------------------------------------------------- 2. first-time environment
+if ! "$CONDA" env list 2>/dev/null | awk '{print $1}' | grep -qx "$ENV_NAME"; then
+  say "First start: setting up the tool (needs internet, a few minutes)..."
+  if ! "$CONDA" env create -n "$ENV_NAME" -f "$TOOL_DIR/environment.yml"; then
+    say "The setup did not finish. Check the internet connection and double-click this file again."
+    wait_and_exit 1
+  fi
+  if ! "$CONDA" run -n "$ENV_NAME" --no-capture-output pip install -e "$TOOL_DIR"; then
+    say "Installing the tool did not finish. Check the internet connection and double-click this file again."
+    wait_and_exit 1
+  fi
+fi
+
+# ------------------------------------------------------------ 3. update, 4. run
+while true; do
+  deps_before="$(cat "$TOOL_DIR/environment.yml" "$TOOL_DIR/pyproject.toml" 2>/dev/null | cksum)"
+  say "Checking for a newer version of the tool..."
+  update_ok=1
+  if ! git -C "$TOOL_DIR" fetch origin "$BRANCH" >/dev/null 2>&1; then
+    update_ok=0
+    say "Could not check for updates (no internet, or GitHub cannot be reached)."
+  elif ! git -C "$TOOL_DIR" merge --ff-only "origin/$BRANCH" >/dev/null 2>&1; then
+    update_ok=0
+    say "The update could not be applied (this copy of the tool has local changes)."
+  fi
+
+  if [ "$update_ok" -eq 0 ]; then
+    installed="$(git -C "$TOOL_DIR" log -1 --format='%h, %cs' 2>/dev/null)"
+    if ! ask_yes_no "Run the version you have (${installed:-unknown version})?"; then
+      say "Not started. Fix the problem above, then double-click this file again."
+      wait_and_exit 1
+    fi
+  else
+    deps_after="$(cat "$TOOL_DIR/environment.yml" "$TOOL_DIR/pyproject.toml" 2>/dev/null | cksum)"
+    if [ "$deps_before" != "$deps_after" ]; then
+      say "The tool's requirements changed; updating the setup..."
+      "$CONDA" env update -n "$ENV_NAME" -f "$TOOL_DIR/environment.yml" --prune \
+        && "$CONDA" run -n "$ENV_NAME" --no-capture-output pip install -e "$TOOL_DIR" \
+        || { say "Updating the setup did not finish. Check the internet connection and double-click this file again."; wait_and_exit 1; }
+    fi
+  fi
+
+  "$CONDA" run -n "$ENV_NAME" --no-capture-output lmd-web
+  code=$?
+  if [ "$code" -eq "$RESTART_CODE" ]; then
+    say "Restarting for the next slide..."
+    continue
+  fi
+  if [ "$code" -ne 0 ]; then
+    say "The tool stopped with a problem (code $code). The message above says why."
+    wait_and_exit "$code"
+  fi
+  break
+done
+exit 0
