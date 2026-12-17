@@ -139,6 +139,10 @@ Built, NOT yet run by the operator:
   The launcher's "requirements changed, updating the setup" step has still NOT been seen on a
   real Mac (his Mac already had the commit because it was made there); the new-user tester's
   first run, or a later pull on another Mac, will show it.
+- CHECK K CONFIRMED (2026-12-17): a colleague followed `plans/new_user_test_checklist.md`
+  (clone, `git checkout development`, environment, preview, register, `lmd-web`) and the operator
+  reports "it worked fine" (no stuck points reported). Not covered by that test: the double-click
+  launcher against `main` (main is still old).
 - OPERATOR DECISIONS 2026-12-17: NO barcode lock after a run starts (item 24 closed). Check K
   (first-time user) will be done on `development` with one extra `git checkout development`
   line, because `main` is still old and a clone gives `main`.
