@@ -8,6 +8,11 @@ STATUS: development / pre-calibration. The QC thresholds are placeholders and
 have not been calibrated against real data. Do not rely on this tool for real
 dissections yet.
 
+SUPPORTED COMPUTERS: macOS (and Linux). Windows is NOT supported.
+You need conda installed first (Miniconda is enough:
+https://docs.conda.io/en/latest/miniconda.html). To check, type  conda --version
+in the Terminal; it should print a version number.
+
 HOW TO READ THIS FILE
   Lines indented by 4 spaces are commands. Copy ONLY those lines, paste them
   into the Terminal app, then press Return. (Pasting the 4 leading spaces is
@@ -25,6 +30,10 @@ The tool is two commands:
 
   lmd-preview-qc   Mode A: while the slide is still on the other microscope.
   lmd-register     Mode B: after the slide is back on the LMD.
+
+There is also a point-and-click PAGE for the same two jobs (see step 8): you
+fill in a form in your web browser instead of typing the commands. It runs on
+your own computer only; nothing is uploaded anywhere.
 
 There are no shell scripts and no Python files to open. Do NOT put "python"
 in front of these commands. They are not Python files in your folder; they
@@ -77,13 +86,18 @@ Check that it worked:
 
 You should see text starting with "usage: lmd-register".
 
-The settings file the examples use, config/qc_thresholds.example.yaml, is
-already inside the repository, so there is nothing to copy for the examples
-below. (For real work, make your own copy to edit, from inside the repository
-folder:  cp config/qc_thresholds.example.yaml config.yaml  and pass
---config config.yaml instead.)
+You do NOT need a settings file: the tool has its own settings file built in,
+and every QC report says which settings file was used. (Only if you want your
+own settings, make a copy from inside the repository folder:
+cp config/qc_thresholds.example.yaml config.yaml  and add  --config config.yaml
+to the command. A --config path that does not exist is an error; it never
+quietly falls back to the built-in file.)
 
-To get updates later, run "git pull" in the repository folder.
+To get updates later, run these two lines in the repository folder (the second
+one picks up any newly required packages):
+
+    git pull
+    pip install -e ".[test]"
 
 
 -------------------------------------------------------------------------
@@ -99,8 +113,7 @@ shows (base) or nothing, the commands will not be found.
 
 You do not need to be in the repository folder to activate the environment,
 but the example commands below that use relative paths such as
-config/qc_thresholds.example.yaml or test_input_files/... do need your
-Terminal to be in the repository folder, the folder named
+test_input_files/... do need your Terminal to be in the repository folder, the folder named
 LMD_correlative_fiducial_registration that "git clone" created in step 1.
 If you just did step 1 you are already there. Otherwise go there with
 (adjust the path to wherever you cloned it):
@@ -126,18 +139,22 @@ the repository folder and the environment is on (step 2).
 
 Mode A, the preview check. Paste this one line:
 
-    lmd-preview-qc --intended-fiducials test_input_files/refiducialcoordinates_3/20261211_fiducial_measurement1.txt --instrument test_input_files/refiducialcoordinates_3/20261211_ROI_marks.txt --instrument-type palmrobo --config config/qc_thresholds.example.yaml --output-dir example_preview
+    lmd-preview-qc --intended-fiducials test_input_files/refiducialcoordinates_3/20261211_fiducial_measurement1.txt --instrument test_input_files/refiducialcoordinates_3/20261211_ROI_marks.txt --instrument-type palmrobo --ignore-barcode --output-dir example_preview
 
   intended fiducials = 20261211_fiducial_measurement1.txt
   instrument file    = 20261211_ROI_marks.txt (5 fiducials, then 10 ROIs)
 
-It prints a QC report with "Overall Result: PASS" near the top, and creates a
-folder called example_preview containing preview_qc_report.md and
-preview_plots.pdf. You can delete that folder afterwards.
+Its very first line is "Version: ..." (which version of the tool made the
+result; it is also in every report). It prints a QC report with "Overall
+Result: PASS" near the top, and creates a folder called example_preview
+containing preview_qc_report.md and preview_plots.pdf. You can delete that
+folder afterwards. (The example files have no barcode in their names, so the
+example says --ignore-barcode; see "THE BARCODE" in step 4. If you run it a
+second time, the tool lists the old results and asks "Overwrite them? [y/N]".)
 
 Mode B, the full registration. Paste this one line:
 
-    lmd-register --lmd-fiducials test_input_files/refiducialcoordinates_3/20261211_fiducial_measurement2.txt --intended-fiducials test_input_files/refiducialcoordinates_3/20261211_fiducial_measurement1.txt --instrument test_input_files/refiducialcoordinates_3/20261211_ROI_marks.txt --instrument-type palmrobo --config config/qc_thresholds.example.yaml --output example_register/lmd_targets.txt
+    lmd-register --lmd-fiducials test_input_files/refiducialcoordinates_3/20261211_fiducial_measurement2.txt --intended-fiducials test_input_files/refiducialcoordinates_3/20261211_fiducial_measurement1.txt --instrument test_input_files/refiducialcoordinates_3/20261211_ROI_marks.txt --instrument-type palmrobo --ignore-barcode --output-dir example_register
 
   LMD fiducials      = 20261211_fiducial_measurement2.txt
   intended fiducials = 20261211_fiducial_measurement1.txt
@@ -154,7 +171,7 @@ signs and ends with ">>> Your answer (y/n):". Type the answer, press Return:
 With those answers it prints a QC report with "Overall Result: PASS" and
 creates a folder called example_register containing lmd_targets.txt (the LMD
 import file, with all 10 ROIs), lmd_targets_qc_report.md and
-lmd_targets_plots.pdf. The report also shows a warning (a "warn" check marked
+lmd_targets_plots.pdf (with a barcode, the three names start with it). The report also shows a warning (a "warn" check marked
 FAIL) naming ROI_2 and ROI_9 as outside the fiducials; it is a warning only
 and does not change the PASS. You can delete the folder afterwards.
 (Answering n to the first question stops the run and writes no LMD file.
@@ -189,6 +206,20 @@ Two rules for the instrument file:
   - Everything after the fiducials is treated as a target.
   - Every row needs a unique name (the "Comment" column).
 
+THE BARCODE
+  Every slide has a barcode. Type it with --barcode, for example
+  --barcode S001 . The tool then checks that this exact text (capital letters
+  matter) is in the FILE NAME (not the folder) of the LMD fiducials file and
+  of the instrument file. If it is missing, the tool stops BEFORE doing
+  anything and names the file, because that file may belong to a different
+  slide. The intended-fiducials file is not checked. Allowed characters: letters,
+  digits, _ - . (at most 64). The result files are named after the barcode,
+  for example S001_lmd_targets.txt.
+  To skip the check on purpose, give --ignore-barcode instead. The screen and
+  the QC report then say the barcode was NOT verified. lmd-register needs one
+  of the two; lmd-preview-qc may have neither (the report then says
+  "not checked").
+
 File paths: give the full path to each file (for example
 ~/my_slide/instrument.txt), or a path relative to the folder your Terminal is
 currently in (type "pwd" to see it). If a path contains spaces, put it in
@@ -204,7 +235,7 @@ WHEN: while the sample is still on the other microscope, before it goes back
 on the LMD. It checks that your fiducial measurements are good enough while
 you can still re-image. It does not make an LMD file.
 
-    lmd-preview-qc --intended-fiducials ~/my_slide/intended_fiducials.txt --instrument ~/my_slide/instrument.txt --instrument-type palmrobo --config config/qc_thresholds.example.yaml --output-dir ~/my_slide/preview
+    lmd-preview-qc --intended-fiducials ~/my_slide/intended_fiducials.txt --instrument ~/my_slide/S001_instrument.txt --instrument-type palmrobo --barcode S001 --output-dir ~/my_slide/preview
 
 Replace the file names with yours. (This line is a template: it only runs once
 you have put your own files at those paths. Use the one-line examples in step 3
@@ -214,15 +245,17 @@ to try the tool with files that already exist.) What each part means:
   --instrument           Your instrument file.
   --instrument-type      The format of the instrument file. Type "palmrobo"
                          exactly as shown.
-  --config               The settings file. The path shown works when your
-                         Terminal is in the repository folder; otherwise give
-                         the full path to the file.
+  --barcode              The slide's barcode (see THE BARCODE in step 4), or
+                         --ignore-barcode. Optional for this command.
   --output-dir           A folder to save the QC report and plots in. It is
-                         created for you.
+                         created for you, and its full path is printed.
 
 It prints a QC report and saves it, with plots, in the output folder
-(preview_qc_report.md and preview_plots.pdf). "Overall Result: PASS" means
-the fiducials look good.
+(S001_preview_qc_report.md and S001_preview_plots.pdf; without a barcode
+preview_qc_report.md and preview_plots.pdf). "Overall Result: PASS" means
+the fiducials look good. If results from an earlier run are already in the
+folder, the tool lists them and asks whether to overwrite them; only y
+continues, and then the old files are deleted.
 
 
 -------------------------------------------------------------------------
@@ -233,7 +266,7 @@ WHEN: once the slide is back on the LMD and you have re-measured the
 fiducials. It converts your targets to LMD coordinates and writes the file
 you import into the LMD, but only if QC passes.
 
-    lmd-register --lmd-fiducials ~/my_slide/lmd_fiducials.txt --intended-fiducials ~/my_slide/intended_fiducials.txt --instrument ~/my_slide/instrument.txt --instrument-type palmrobo --config config/qc_thresholds.example.yaml --output ~/my_slide/lmd_targets.txt
+    lmd-register --lmd-fiducials ~/my_slide/S001_lmd_fiducials.txt --intended-fiducials ~/my_slide/intended_fiducials.txt --instrument ~/my_slide/S001_instrument.txt --instrument-type palmrobo --barcode S001 --output-dir ~/my_slide/results
 
 Replace the file names with yours. (Again a template: it needs your own files.)
 What each part means:
@@ -245,14 +278,21 @@ What each part means:
   --instrument           Your instrument file.
   --instrument-type      The format of the instrument file. Type "palmrobo"
                          exactly as shown.
-  --config               The settings file (same as in Mode A).
-  --output               The name of the new LMD file to create. The folder
-                         is created if needed. The QC report and plots are
-                         saved next to it, named lmd_targets_qc_report.md and
-                         lmd_targets_plots.pdf for the example above.
+  --barcode              The slide's barcode (see THE BARCODE in step 4), or
+                         --ignore-barcode. One of the two is required here.
+  --output-dir           The folder for the results. It is created if needed
+                         and its full path is printed. Inside it the tool
+                         writes S001_lmd_targets.txt (the LMD file),
+                         S001_lmd_targets_qc_report.md and
+                         S001_lmd_targets_plots.pdf. (Advanced: --output FILE
+                         instead of --output-dir picks the LMD file's own path;
+                         give one of the two, not both.)
 
 It prints a QC report. If every check passes, the new LMD import file is
-written to the --output path.
+written. If results from an earlier run are in the folder, the tool lists them
+first and asks "Overwrite them? [y/N]" BEFORE doing any work; only y continues,
+and then the old files (including an old LMD file) are deleted, so an old
+passing result can never sit next to a new failing one.
 
 Optional: add  --target-radius 15  to set the typical radius of your cut
 targets in micrometers (default 15).
@@ -283,12 +323,21 @@ Stopped: could not find the file '...'
   One of the paths you typed does not exist. The file name in the message is
   the one that is wrong. Check spelling, or drag the file from Finder into
   the Terminal to get its exact path. Relative paths such as
-  config/qc_thresholds.example.yaml or test_input_files/... are looked up
+  test_input_files/... are looked up
   in the folder your Terminal is currently in ("pwd" shows it), so first
   "cd" into the repository folder (see step 2).
 
 error: the following arguments are required: ...
   You left out a required option. Compare your command with the examples.
+  (lmd-register needs --barcode or --ignore-barcode, and --output-dir.)
+
+Stopped: Barcode check failed: the barcode 'S001' is not in the file name of: ...
+  The file named in the message does not contain the barcode you typed, so it
+  may belong to a different slide. Nothing was done. Fix the barcode or pick
+  the right file. (Capital letters matter.)
+
+Stopped: Output folder ... is a file, not a folder / cannot be created / is not writable
+  The folder you gave for the results cannot be used. Choose another one.
 
 Stopped: QC failed, so no LMD file was written.
   There is no override. If a QC check fails, the report above the message
@@ -308,6 +357,44 @@ A question framed by rows of "=" signs
   (y/n):". Read it and type y or n, then press Return. "n" stops the run.
   (The order of the fiducials in your files does not matter; the tool
   works that out itself and does not ask about it.)
+
+
+-------------------------------------------------------------------------
+8. THE POINT-AND-CLICK PAGE  (optional)
+-------------------------------------------------------------------------
+
+The page does the same two jobs with a form in your web browser. It shows
+exactly the same text as the commands, and asks the same questions with Yes
+and No buttons.
+
+Double-click the launcher file in the repository folder:
+
+    launcher/LMD_fiducial_matching.command
+
+(The first time, macOS may refuse to open it because it was downloaded. Right-
+click the file, choose Open, then Open again; this is needed only once.)
+
+What the launcher does for you: it finds conda, builds the environment the
+first time (needs internet, a few minutes), fetches the newest version of the
+tool every time it starts, and opens the page in your browser. If it cannot
+check for updates it says so and asks "Run the version you have (id, date)?";
+only y runs the old version.
+
+On the page: choose the files (or drag them onto the boxes), type the barcode
+(or tick "Ignore barcode check"), type the output folder, and press Run. If you
+leave the LMD fiducials file empty it runs the preview check; with it, the full
+registration. After a SUCCESSFUL run the form is locked: press "Restart for
+next slide" to do the next slide (the launcher updates the tool and gives you a
+clean form). A run that fails or that you stop leaves the form open so you can
+fix the input and try again. Reloading the page does nothing. The page can only
+be opened from this computer.
+
+Without the launcher you can start the page yourself, with the environment on:
+
+    lmd-web
+
+It prints the address to open. Close the Terminal window (or press Ctrl-C) to
+stop it.
 
 
 -------------------------------------------------------------------------

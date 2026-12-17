@@ -79,7 +79,12 @@ pip install -e .
 ```
 
 This makes `import lmd_fiducial_matching` available inside the environment
-and installs the `lmd-register` and `lmd-preview-qc` command-line tools.
+and installs the `lmd-register`, `lmd-preview-qc` and `lmd-web` commands.
+
+Supported computers: **macOS** (and Linux, which is what the automated tests run
+on). **Windows is not supported.** conda must be installed first
+(Miniconda is enough). After every `git pull`, run `pip install -e ".[test]"`
+again so newly required packages are installed.
 
 ### 3. Run the tests
 
@@ -89,12 +94,16 @@ pytest
 
 This auto-discovers everything under `tests/`.
 
-## Configuration (required)
+## Configuration (optional)
 
-Both commands require `--config <path>`, a YAML file of QC thresholds. There
-is no built-in default: copy
-[`config/qc_thresholds.example.yaml`](config/qc_thresholds.example.yaml:1),
-review every value, and pass your copy.
+The QC thresholds live in a YAML file. The tool ships one inside the package
+(`src/lmd_fiducial_matching/data/qc_thresholds.yaml`, an exact copy of
+[`config/qc_thresholds.example.yaml`](config/qc_thresholds.example.yaml:1); a
+test keeps the two identical) and uses it when `--config` is left out. Every
+QC report has a `settings_file` line naming the file that was used. To use your
+own values, copy the example, review every value, and pass
+`--config <path>`. A `--config` path that does not exist is an error; it never
+falls back to the shipped file.
 
 The file has a `defaults:` section and an `instruments:` section. Settings
 in an instrument's block override `defaults` for that instrument only. Every
@@ -131,8 +140,8 @@ lmd-register \
   --intended-fiducials etched_fiducials.txt \
   --instrument scope_export.csv \
   --instrument-type generic_csv \
-  --config my_qc_config.yaml \
-  --output lmd_targets.txt \
+  --barcode S001 \
+  --output-dir results \
   --target-radius 15
 ```
 
@@ -142,11 +151,13 @@ lmd-register \
 | `--intended-fiducials` | yes | The originally etched fiducial layout, PALMRobo format, exported from the LMD at etching time. Used for the mandatory measured-vs-intended check. |
 | `--instrument` | yes | The non-LMD instrument's fiducial + target export. |
 | `--instrument-type` | yes | Parser/config key for `--instrument` (`palmrobo`, `generic_csv`, ...). |
-| `--config` | yes | QC threshold YAML (see above). |
-| `--output` | yes | Where to write the LMD-importable file. |
+| `--barcode` or `--ignore-barcode` | exactly one | The slide barcode: its exact text (case-sensitive) must be in the file **name** of `--lmd-fiducials` and `--instrument` (the intended file is exempt), or the run stops before any work. Letters, digits, `_ - .`, at most 64 characters. `--ignore-barcode` skips the check on purpose; the screen and the report then say the barcode was NOT verified. |
+| `--output-dir` or `--output` | exactly one | `--output-dir`: a folder; the tool names the files `BARCODE_lmd_targets.txt`, `BARCODE_lmd_targets_qc_report.md`, `BARCODE_lmd_targets_plots.pdf` (without a barcode: `lmd_targets.*`). Created if missing, checked to be writable, full path printed. `--output FILE`: the LMD file's own path; report and plots go next to it. |
+| `--config` | no | QC threshold YAML (see above); the shipped file is used when omitted. |
 | `--target-radius` | no (default 15) | Characteristic radius of the dissection targets in LMD units (µm). Must be positive. |
 
-Outputs, written next to `--output` (for `--output lmd_targets.txt`):
+Outputs (names shown without a barcode; with `--barcode S001` each starts with `S001_`;
+with `--output FILE` they sit next to FILE):
 
 - `lmd_targets.txt` — the LMD-importable PALMRobo file. **Only written if
   QC passes.** Fiducial rows carry the *transformed* fiducial positions (so
@@ -161,10 +172,22 @@ Outputs, written next to `--output` (for `--output lmd_targets.txt`):
   measured fiducials with the transformed targets (this page is omitted when
   there are no targets).
 
+Before any work, if results from an earlier run are already at the output
+names, the tool lists them and asks `Overwrite them? [y/N]`. Only `y`
+continues, and then the old files (including an old LMD file) are deleted, so an
+old PASS can never sit next to a new FAIL. Anything else stops with nothing
+changed. A folder at an output name is never deleted.
+
+The first line of every run is `Version: <short commit id> (<commit date>)`, and
+the same line is in every QC report. `, with UNSAVED CHANGES` is added if the tool's
+folder has uncommitted edits; `Version: UNKNOWN (could not read git)` if git cannot
+be read. It is a label only and never stops a run.
+
 Interactive prompts you may see (always a real y/n answer, never
 auto-confirmed). Each one is framed by a row of `=` signs and blank lines so
 it stands out from the rest of the output:
 
+0. Overwrite the earlier results? (see above)
 1. Fewer fiducials were measured than were etched, and one specific fiducial
    was decisively identified as missing: continue with the remaining ones?
 2. One or more transformed targets fall outside the expanded fiducial hull:
@@ -188,10 +211,15 @@ lmd-preview-qc \
   --intended-fiducials etched_fiducials.txt \
   --instrument scope_export.csv \
   --instrument-type generic_csv \
-  --config my_qc_config.yaml \
+  --barcode S001 \
   --output-dir preview_out \
   --target-radius 15
 ```
+
+`--barcode` / `--ignore-barcode` are optional here (neither: the report says
+`NOT CHECKED`); with a barcode only the instrument file name is checked and the
+output names start with it (`S001_preview_qc_report.md`, `S001_preview_plots.pdf`).
+The same overwrite question applies.
 
 It uses the etched layout as a stand-in reference, checks name uniqueness
 first, then looks for a single outlier fiducial (and names it if found),
@@ -199,6 +227,24 @@ then compares the leave-one-out accuracy estimate to the target radius.
 It writes `preview_qc_report.md` and `preview_plots.pdf` to `--output-dir`
 (required) and **no LMD output file**. The report carries a caveat: it is an
 estimate based on the etched positions, not the final measured ones.
+
+### Browser page — `lmd-web` and the launcher
+
+`lmd-web` starts a form in your browser for the same two jobs (an LMD fiducials
+file chosen means Register mode, none means Preview mode; the banner says
+which). Everything runs on your own computer: the server listens on `127.0.0.1`
+only, every address contains a random per-run code, and nothing is uploaded
+anywhere. The black text panel shows exactly what the command line would print
+(starting with the Version line), questions appear with Yes / No buttons, and a
+question nobody answers never counts as yes. After a successful run the form is
+locked ("one run per start"); **Restart for next slide** ends the program with exit
+code 75. A failed or stopped run leaves the form editable.
+
+`launcher/LMD_fiducial_matching.command` is the double-click way to start it on a
+Mac: it finds conda, creates the environment on the first start, fetches the
+`main` branch on every start (asking before it runs the installed version if
+the update cannot be checked or applied), and starts again when the page asks for a
+restart. See QUICKSTART.txt, step 8.
 
 ## QC checks
 
