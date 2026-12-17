@@ -2,12 +2,14 @@ name: lmd-fiducial-matching
 channels:
   - conda-forge
 dependencies:
+  # Version limits: a floor at the tested version and a ceiling at the next big
+  # release. They must match pyproject.toml exactly (tests/test_dependency_files.py).
   - python>=3.10
-  - numpy
-  - scikit-image>=0.26
-  - scipy
-  - pyyaml
-  - matplotlib
+  - numpy>=2.5,<3
+  - scikit-image>=0.26,<0.27
+  - scipy>=1.18,<2
+  - pyyaml>=6,<7
+  - matplotlib>=3.11,<4
   - pytest
   - black
   - pip

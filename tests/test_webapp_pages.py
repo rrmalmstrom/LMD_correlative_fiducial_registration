@@ -447,9 +447,13 @@ def test_the_real_engine_through_the_page_writes_the_same_files(make_page, tmp_p
     state = page.state()
     assert state["status"] == "done", state["text"][-600:]
     assert state["text"].lstrip().startswith("Version: ")
+    # the package versions are the second line on screen and are in the report
+    assert state["text"].lstrip().splitlines()[1].startswith("Packages: python ")
     assert "Overall Result: PASS" in state["text"]
     assert (out / "S001_lmd_targets.txt").exists()
-    assert (out / "S001_lmd_targets_qc_report.md").exists()
+    report = (out / "S001_lmd_targets_qc_report.md").read_text(encoding="utf-8")
+    assert "- Packages: python " in report
+    assert "numpy " in report.split("- Packages: ", 1)[1].splitlines()[0]
     assert (out / "S001_lmd_targets_plots.pdf").exists()
 
 

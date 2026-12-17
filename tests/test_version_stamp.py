@@ -19,7 +19,7 @@ from pathlib import Path
 
 import pytest
 
-from lmd_fiducial_matching.version import version_line
+from lmd_fiducial_matching.version import packages_line, version_line
 
 _REPO = Path(__file__).resolve().parent.parent
 
@@ -79,6 +79,32 @@ def test_folder_that_is_not_a_git_folder_says_unknown(tmp_path):
 def test_git_not_installed_says_unknown(tmp_path, monkeypatch):
     monkeypatch.setenv("PATH", str(tmp_path))  # a folder with no git in it
     assert version_line(_REPO) == _UNKNOWN
+
+
+def test_packages_line_names_every_package_with_its_installed_version():
+    import numpy
+
+    line = packages_line()
+    assert line.startswith("Packages: "), line
+    for name in ("python", "numpy", "scipy", "scikit-image", "matplotlib", "pyyaml"):
+        assert re.search(rf"\b{name} \d+\.\d+", line), (name, line)
+    assert f"numpy {numpy.__version__}" in line
+
+
+def test_a_package_that_is_not_installed_is_named_as_such_not_skipped(monkeypatch):
+    import importlib.metadata as metadata
+
+    real_version = metadata.version
+
+    def fake_version(name):
+        if name == "scipy":
+            raise metadata.PackageNotFoundError(name)
+        return real_version(name)
+
+    monkeypatch.setattr(metadata, "version", fake_version)
+    line = packages_line()
+    assert "scipy NOT INSTALLED" in line, line
+    assert "numpy " in line  # the others are still listed
 
 
 # That the line really is the FIRST thing on screen and is in the QC report is

@@ -7,12 +7,17 @@ name = "lmd-fiducial-matching"
 version = "0.1.0"
 description = "Coordinate correlation and co-registration tool for correlative microscopy with LMD instruments"
 requires-python = ">=3.10"
+# Loose limits: a floor at the tested version and a ceiling at the next big
+# release, so a new install cannot silently jump to a version nobody tested.
+# environment.yml must say exactly the same (tests/test_dependency_files.py).
+# To allow a newer major release: test on it, then raise the ceiling in BOTH
+# files.
 dependencies = [
-    "numpy",
-    "scipy",
-    "scikit-image>=0.26",
-    "pyyaml",
-    "matplotlib",
+    "numpy>=2.5,<3",
+    "scipy>=1.18,<2",
+    "scikit-image>=0.26,<0.27",
+    "pyyaml>=6,<7",
+    "matplotlib>=3.11,<4",
 ]
 
 [project.optional-dependencies]

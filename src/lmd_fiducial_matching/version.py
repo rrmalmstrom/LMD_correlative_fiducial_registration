@@ -24,10 +24,18 @@ kind of code made it. There is no silent default.
 
 from __future__ import annotations
 
+import importlib.metadata
+import platform
 import subprocess
 from pathlib import Path
 
 UNKNOWN_VERSION_LINE = "Version: UNKNOWN (could not read git)"
+
+# The packages whose numbers decide a result (the fits, the plots, the reading
+# of files). Their installed versions are printed and written into every QC
+# report, so that two results that disagree can be traced to different packages
+# instead of the difference staying invisible.
+_REPORTED_PACKAGES = ("numpy", "scipy", "scikit-image", "matplotlib", "pyyaml")
 
 # Git must answer quickly; a hung git must not hang a lab run.
 _GIT_TIMEOUT_SECONDS = 10
@@ -79,6 +87,25 @@ def describe_version(folder: str | Path | None = None) -> str | None:
     if changes.strip():
         text += ", with UNSAVED CHANGES"
     return text
+
+
+def packages_line() -> str:
+    """One line naming Python and each package in `_REPORTED_PACKAGES` with the
+    version installed in THIS environment, for example
+
+        Packages: python 3.14.8, numpy 2.5.4, scipy 1.18.1, ...
+
+    A package that is not installed is named as "NOT INSTALLED", never left
+    out, so a broken environment is visible rather than silent. Never raises,
+    and like the version stamp it is a LABEL, never a gate.
+    """
+    parts = [f"python {platform.python_version()}"]
+    for name in _REPORTED_PACKAGES:
+        try:
+            parts.append(f"{name} {importlib.metadata.version(name)}")
+        except importlib.metadata.PackageNotFoundError:
+            parts.append(f"{name} NOT INSTALLED")
+    return "Packages: " + ", ".join(parts)
 
 
 def version_line(folder: str | Path | None = None) -> str:

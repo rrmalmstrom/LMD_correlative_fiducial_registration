@@ -76,7 +76,7 @@ from lmd_fiducial_matching.qc import (
 )
 from lmd_fiducial_matching.reporting import generate_qc_report
 from lmd_fiducial_matching.session import QCFailed, stop_message
-from lmd_fiducial_matching.version import version_line
+from lmd_fiducial_matching.version import packages_line, version_line
 from lmd_fiducial_matching.writer import write_palmrobo
 
 
@@ -418,8 +418,11 @@ def run_registration(
     """
     # The version line is the FIRST thing on screen, even if the run stops a
     # moment later, so every outcome says which code was running (item 15).
+    # The packages line follows it: which package versions did the maths.
     version = version_line()
+    packages = packages_line()
     print(version)
+    print(packages)
 
     # Exactly one way of saying where results go: a file path (`output_path`,
     # the original behaviour) or a folder (`output_dir`, the tool then chooses
@@ -564,6 +567,7 @@ def run_registration(
         plots_pdf_path=plots_pdf_path,
         run_metadata={
             "Version": version.removeprefix("Version: "),
+            "Packages": packages.removeprefix("Packages: "),
             "lmd_fiducials_path": str(lmd_fiducials_path),
             "instrument_path": str(instrument_path),
             "instrument_type": instrument_type,
@@ -821,9 +825,11 @@ def run_preview_qc(
     terminal by preview_main, and written verbatim to
     `output_dir/preview_qc_report.md`).
     """
-    # Version line first, as in run_registration (item 15).
+    # Version line first, then the packages line, as in run_registration.
     version = version_line()
+    packages = packages_line()
     print(version)
+    print(packages)
 
     # Barcode check FIRST, before the output folder is even created. Optional
     # here: with no barcode the report says "NOT CHECKED". The LMD fiducials
@@ -923,6 +929,7 @@ def run_preview_qc(
         plots_pdf_path=plots_pdf_path,
         run_metadata={
             "Version": version.removeprefix("Version: "),
+            "Packages": packages.removeprefix("Packages: "),
             "instrument_path": str(instrument_path),
             "instrument_type": instrument_type,
             "intended_fiducials_path": str(intended_fiducials_path),

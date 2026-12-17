@@ -183,6 +183,15 @@ the same line is in every QC report. `, with UNSAVED CHANGES` is added if the to
 folder has uncommitted edits; `Version: UNKNOWN (could not read git)` if git cannot
 be read. It is a label only and never stops a run.
 
+The second line is `Packages: python 3.x.x, numpy ..., scipy ..., scikit-image ...,
+matplotlib ..., pyyaml ...`: the exact package versions installed on that computer
+(also in every QC report). If two computers ever disagree on a result, compare these
+lines first. A package that is missing is shown as `NOT INSTALLED`. The package
+versions in `environment.yml` and `pyproject.toml` have a floor (the tested version)
+and a ceiling (the next big release); they must be identical in both files, which
+`tests/test_dependency_files.py` checks. To allow a newer big release, test on it and
+raise the ceiling in BOTH files.
+
 Interactive prompts you may see (always a real y/n answer, never
 auto-confirmed). Each one is framed by a row of `=` signs and blank lines so
 it stands out from the rest of the output:

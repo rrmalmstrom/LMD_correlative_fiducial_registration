@@ -123,6 +123,20 @@ Built, NOT yet run by the operator:
   against `development` while `main` is still old. It prints "TEST: using branch ..." when
   not on `main`. DELETE that file (or merge to `main`) before real lab use. `LMD_BRANCH`
   still wins over the file. Test: `tests/test_launcher.py` (7 tests).
+- DEPENDENCY DRIFT (2026-12-17, operator asked "is the environment kept up to date?"):
+  Level 1 + Level 2 built at his request. Level 1: `version.packages_line()` prints
+  `Packages: python ..., numpy ..., scipy ..., scikit-image ..., matplotlib ..., pyyaml ...`
+  as the SECOND line of every run and in every QC report (`Packages` in Run Information).
+  Level 2: loose limits in BOTH `environment.yml` and `pyproject.toml` (floor = tested
+  version, ceiling = next major: numpy>=2.5,<3, scipy>=1.18,<2, scikit-image>=0.26,<0.27,
+  pyyaml>=6,<7, matplotlib>=3.11,<4); the existing test keeps the two files identical.
+  Level 3 (an exact lock file) is NOT built; the plan is to freeze versions when the QC
+  thresholds are calibrated. Because the launcher re-runs the environment update only when
+  those two files change, the next launcher start on his Mac will update the environment
+  once (expected, harmless: the installed versions already satisfy the limits).
+- OPERATOR DECISIONS 2026-12-17: NO barcode lock after a run starts (item 24 closed). Check K
+  (first-time user) will be done on `development` with one extra `git checkout development`
+  line, because `main` is still old and a clone gives `main`.
 - OPERATOR CONFIRMED (2026-12-17): launcher double-click works on his real Mac: opened the
   page, and the UPDATE step was proven (Mac one commit behind GitHub `development`; after
   the double-click the page showed the new commit id and the new file was in the folder).
