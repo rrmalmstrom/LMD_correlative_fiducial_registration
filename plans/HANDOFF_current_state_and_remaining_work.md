@@ -51,110 +51,93 @@ Written 2026-12-16 so a new agent can continue. Read this first, then
    like. Note: a command that succeeds may print NOTHING (that happened with
    `conda env remove`); say so up front so they are not left guessing.
 
-## BRANCH / REPO STATE
+## BRANCH / REPO STATE (updated 2026-12-17)
 
 - Repo: `/Users/RRMalmstrom/Desktop/Programming/LMD_fiducial_matching`
 - Remote: `https://github.com/rrmalmstrom/LMD_correlative_fiducial_registration.git`
-- Local `development` = `origin/development` = commit `047f538`.
-- Local `main` = `origin/main` = `13e554f` (untouched).
+- `development` = `origin/development` = `f6f5e65` (pushed at the operator's request
+  on 2026-12-17). Later commits on `development` are NOT pushed unless the operator
+  says so.
+- `main` = `origin/main` = `13e554f` (untouched; the operator alone decides a merge).
 - Conda env for developing: `lmd-fiducial-matching`. Run tests with
-  `conda run -n lmd-fiducial-matching pytest tests/ -q` (361 tests pass locally).
+  `conda run -n lmd-fiducial-matching pytest tests/ -q` (719 pass; about 64 s, of which
+  the launcher tests are about 13 s because they run real git and bash).
+- Operator wants SHORT command time limits (15 s for one test file, 60 s for the suite).
+  Run the full suite and READ the result BEFORE `git commit`.
 
-## COMMITS MADE ON `development` THIS SESSION (oldest to newest)
+## WHAT IS DONE (all confirmed by the operator unless marked "built, not yet looked at")
 
-| Commit | What |
-|---|---|
-| `be5668b` | pyproject.toml: declare `scipy`, `scikit-image>=0.26`, and a `[test]` extra (pytest, pypdf); added the decisions notes file |
-| `dbebab9` | Renamed `simplifed_PALM_import:export_format.txt` to `simplified_PALM_import_export_format.txt` (colon-free) and updated every reference |
-| `4ea05b3` | Explicit UTF-8 for report/config/transform I/O; generic CSV read as `utf-8-sig` (tolerates a BOM); `ensure_utf8_console_output()` in cli.py; 9 new tests |
-| `d4d6a53` | `MAX_FIDUCIALS = 5` in `core.determine_fiducial_count`; the intended-fiducials file is now count-checked in `run_registration` BEFORE any search; unit + adversarial (12-row file) tests |
-| `ee92479` | `.github/workflows/tests.yml` (pytest on macos-latest and ubuntu-latest, `pip install -e ".[test]"`) |
-| `7c414b3` | Fixed two tests that failed on Linux CI because they sat on an exact floating-point tie (`margin_fraction` 1.0 -> 2.0 in `test_identify_missing_fiducial_ambiguous_case_not_identified`; `test_run_qc_checks_blocks_overall_on_any_failing_check` now uses a genuinely imperfect fit and a 1e-6 threshold); added a lenient-fraction companion test |
-| `047f538` | CI: `actions/checkout` v4->v7 and `actions/setup-python` v5->v7 to clear a Node.js 20 deprecation warning |
+- Items 1-5 (earlier session): dependency declarations, UTF-8 fixes, MAX_FIDUCIALS = 5,
+  GitHub Actions (checks B done).
+- Manual check A (fresh environment + QUICKSTART examples) passed; dependency-drift
+  test (`tests/test_dependency_files.py`) keeps `environment.yml` and `pyproject.toml`
+  in step.
+- Item 7: `session.py` (`RunOutput`, `stop_message`, `run_captured(body, buffer=None)`).
+- Items 8, 9: no new engine code by decision (see the decisions file).
+- Item 10: shipped QC settings file; `--config` is optional.
+- Item 11: barcode check (`--barcode` / `--ignore-barcode`; `BarcodeProblem`).
+- Item 12: output names from the barcode; `--output-dir` for lmd-register.
+- Item 13: output folder checked, created, announced (`prepare_output_folder`).
+- Item 14: overwrite question (`confirm_overwrite`), confirmed 2026-12-16.
+- Item 15: version stamp (`version.py`; first line of every run and a "Version" line in
+  every QC report; unsaved changes labelled; unreadable git says UNKNOWN). Manual check D
+  passed (the printed id and date matched `git log`).
+- Items 16a-16d, 17, 18, 19 (BUILT, 698+ tests, NOT yet looked at by the operator in a
+  browser): `webapp.py` (built-in `http.server`, bound to 127.0.0.1 only, free port,
+  random per-run token in every address, form page, `/state` polling, `/run`, `/answer`,
+  `/restart`, `/banner`), `webform.py` (multipart parsing, size limits, `plan_run`,
+  `mode_banner`), `webrun.py` (`RunManager`: one run at a time in a background thread
+  through `run_captured`, Yes/No questions block the run, only a clear yes is yes, form
+  locks after a SUCCESSFUL run, failed/stopped run leaves it open, uploads saved in
+  private sub-folders and only a plain original name is kept so the barcode check can
+  read it). The black text panel (item 18) shows exactly the engine's text.
+- `lmd-web` start command (`webapp.main`): prints the address, opens the browser, ends
+  with exit code 75 (`RESTART_EXIT_CODE`) when the operator presses "Restart for next
+  slide".
+- Items 20, 21 (BUILT, not yet run by the operator): `launcher/LMD_fiducial_matching.command`
+  finds conda, creates the environment on the first start, fetches `main` every start,
+  ASKS before running the installed version if the update cannot be checked or applied
+  (only a clear yes runs it), updates the environment only when `environment.yml` or
+  `pyproject.toml` changed, loops on exit code 75. Tested against a fake conda and a
+  throwaway git repo (`tests/test_launcher.py`).
+- Item 22 (real-browser test in CI): SKIPPED by the operator's decision (needs Playwright,
+  a heavy tool to keep up to date); every request and button is tested at server level
+  and the page script's syntax was checked with node.
 
-## WHAT IS DONE (confirmed by the operator)
+## WHAT THE OPERATOR STILL HAS TO DO (manual checks)
 
-- Item 5, GitHub Actions workflow: first run had Ubuntu red; after fix `7c414b3`
-  the operator confirmed both jobs green (manual check B done).
-- Item 5a, Node 20 warning: operator confirmed the Ubuntu job for `047f538`
-  completed GREEN. (macOS job for `047f538` was still queued; deferred, see rule 4.)
-  NOT confirmed: whether the Node.js 20 warning itself is gone in that run.
+- FIRST LOOK at the page (checks E and G): in the repo folder, environment active, run
+  `lmd-web`. A browser opens. Without a LMD file the banner says Preview mode; choosing
+  the LMD file changes it to Register mode. Use files in
+  `test_input_files/refiducialcoordinates_3/` (LMD = `20261211_fiducial_measurement2.txt`,
+  instrument = `20261211_ROI_marks.txt`, intended = `20261211_fiducial_measurement1.txt`,
+  type palmrobo, tick "Ignore barcode check", output folder `~/lmd_page_check`), press Run,
+  press Yes twice; expect "Overall Result: PASS", the form greying out and a
+  "Restart for next slide" button. Delete `~/lmd_page_check` afterwards.
+- Manual check C: does the real LMD accept an LF-only output file? `write_palmrobo` in
+  `src/lmd_fiducial_matching/writer.py` writes LF; real PALMRobo exports use CRLF. Needs a
+  real import on the LMD. If it refuses: make the writer emit CRLF (TDD: bytes contain
+  `\r\n` and `parse_palmrobo` still reads the file). This is item 6.
+- Later: F (second device cannot reach the page), H (two slides back to back), I (launcher
+  on Macs with and without conda), J (launcher update with the network unplugged), K (a
+  first-time user follows the QUICKSTART). Plus: **check the macOS CI job once at the very
+  end**, and check the Ubuntu job for the pushed commits.
 
-## WHAT THE OPERATOR STILL HAS TO DO (manual checks, in this order)
+## REMAINING WORK
 
-### Manual check A (was IN PROGRESS when this session ended): fresh conda environment + QUICKSTART examples
-
-Purpose: prove that a brand-new conda environment built from `environment.yml`
-(with `pip install -e .`) works and that the QUICKSTART example commands run.
-
-Where it stopped:
-- Step 1: the operator ran `conda env remove -n lmd-fresh-test -y`. It returned
-  **no output** and the prompt came back. This is a normal success when the
-  environment did not exist. Treat step 1 as DONE.
-- Step 2 (NOT YET DONE): create the environment. From the repository folder run:
-  `conda env create -n lmd-fresh-test -f environment.yml`
-  This takes a few minutes and prints a lot; success ends with lines mentioning
-  `conda activate lmd-fresh-test`.
-- Step 3: `conda activate lmd-fresh-test`
-- Step 4: `pip install -e .`  (inside the repo folder, env active)
-- Step 5: `lmd-register --help` should print text starting `usage: lmd-register`.
-- Step 6: run the two example commands in `QUICKSTART.txt` section 3
-  (Mode A `lmd-preview-qc ...` and Mode B `lmd-register ...`). Mode B asks two
-  y/n questions; answer `y` and `y`. Expect "Overall Result: PASS".
-- Step 7: report results; delete the test env with `conda env remove -n lmd-fresh-test -y`.
-
-Do NOT mark item 1 complete until the operator reports this worked.
-
-### Manual check C: does the real LMD accept an LF-only output file?
-
-`write_palmrobo` in `src/lmd_fiducial_matching/writer.py` writes LF (`\n`) line
-endings. Real PALMRobo exports use CRLF (`\r\n`). Unknown whether the LMD
-software accepts LF-only on import. Needs a real import on the LMD (or on a
-machine with the LMD software): produce an output file with `lmd-register`,
-import it, and see if the LMD accepts it and shows the right elements. If it
-refuses or misreads: make the writer emit CRLF explicitly (TDD: a test that the
-written bytes contain `\r\n` and that `parse_palmrobo` still reads the file).
-
-### Other manual checks (later, tied to features not built yet)
-
-D (version stamp matches `git log`), E (browser page in Safari/Chrome),
-F (a second device on the network cannot reach the page), G (page output equals
-command-line output), H (two slides back to back), I (launcher on Macs with and
-without conda), J (launcher update behavior with the network unplugged),
-K (a first-time user follows the QUICKSTART). Plus: **check the macOS CI job once
-at the very end.**
-
-## REMAINING CODE WORK (full detail is in the decisions file)
-
-Todo items 6 to 25 are all still pending. In build order:
-
-6. LMD line endings (depends on manual check C).
-7. Engine/interface split: replace direct `print`/`input`/`sys.exit` in
-   `cli.py` with an injectable layer; capture stdout, stderr and logging in order;
-   `_exit_with` must return its message instead of terminating. Tests first.
-8. General prompt mechanism (answer kinds: yes/no, text, number, choice; validation
-   in the engine; keep a yes/no wrapper so existing `prompt_fn` callers and test
-   fakes keep working; no answer = `OperatorStop`).
-9. One entry point: Preview vs Register chosen by whether the LMD fiducials file is given.
-10. Premade per-instrument QC config shipped with the tool (operators stop passing `--config`).
-11. Barcode check (plan Section 1.2.4; on by default; explicit "ignore" box; clear error).
-12. Output naming (`BARCODE_lmd_targets.txt` etc.; fixed names if barcode ignored).
-13. Output folder handling (operator-typed path).
-14. Overwrite question before any work; "yes" deletes old LMD file, report and plots.
-15. Version stamp (commit id + date) in output and every QC report.
-16. Local browser UI (form, banner, file choose/drag-drop, output folder text field).
-17. UI safety: bind `127.0.0.1` only (with a test), random per-run token in the URL,
-    free port, uploaded filenames never used as paths.
-18. Pseudo-terminal panel that shows exactly the command-line output.
-19. Run lifecycle: successful run locks the form; failed/stopped run leaves it editable;
-    a "Restart for next slide" button; browser refresh does nothing.
-20. Launcher `.command` (finds conda, first-run setup, plain messages).
-21. Launcher update step (pull `main` each start; if it fails, ASK before running installed version).
-22. Browser-level end-to-end test in CI (one happy path, one QC-fail path).
-23. Update README and QUICKSTART (macOS/Linux only, Windows unsupported, install conda first, etc.).
-24. Open decisions: lock the barcode field after a run starts?; Apple Silicon vs Intel;
-    confirm operators have a Mac; revisit when data from other instruments arrives.
-25. END: check the macOS CI job once.
+- Item 6: LMD line endings (depends on manual check C).
+- Item 23: update README and QUICKSTART. They still say `--config` is required and have
+  no barcode, `--output-dir`, overwrite-question, `lmd-web` or launcher text. The
+  QUICKSTART example commands now NEED `--ignore-barcode` (or a barcode in the file
+  names). Add: install conda first; `pip install -e ".[test]"` after `git pull`;
+  macOS/Linux only, Windows unsupported; first open of a downloaded `.command` file may
+  need right-click > Open once.
+- Item 24: open decisions: lock the barcode field once a run has started?; Apple Silicon
+  vs Intel; confirm operators have a Mac; revisit when data from other instruments
+  arrives. Known existing exception: the second out-of-bounds question treats a blank
+  answer as "exclude". Plan section 1.2.4 `fiducial` column / designation file is NOT
+  built.
+- Item 25: END: check the macOS CI job once.
 
 ## THINGS TO KNOW ABOUT THIS CODEBASE
 

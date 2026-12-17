@@ -518,3 +518,40 @@ was dropped when conda was chosen as the prerequisite above.)
   stderr, logging) without sys.exit; overwrite question; instrument-type to
   premade-config lookup (operators no longer pass --config); Preview/Register
   chosen by whether the LMD fiducials file is given; pyproject dependencies.
+
+## DECISIONS AND FACTS RECORDED 2026-12-17 (built since the notes above)
+
+- Item 22 (a test that drives a REAL browser, run in CI) is SKIPPED by the operator's
+  decision: it needs Playwright (downloads whole browsers) which must then be kept up
+  to date. Instead every request and button is tested at server level
+  (tests/test_webapp_pages.py, test_webrun.py, test_webform.py), the page's script
+  syntax was checked with node, and the operator's own look in Safari/Chrome covers the
+  rest (manual checks E and G).
+- The page: built-in `http.server` only (no framework). Bound to 127.0.0.1 only; the
+  address is not a parameter of `make_server`. Free port chosen by the operating system.
+  Every address contains a random per-run token (`secrets.token_urlsafe`); anything
+  without it is 404 and does nothing. The text panel shows exactly what `run_captured`
+  captured (live, via a shared buffer); the only sentence the page shows by itself is the
+  Register/Preview banner, served from Python (`webform.mode_banner`).
+- Questions on the page: the run blocks until a click; only "y"/"yes" is yes; anything
+  else (blank, odd) is no; a question left open when the page goes away ends the run as a
+  stop (`abandon`), never as yes.
+- One run per start: a SUCCESSFUL run locks the form (`start` is refused with "Restart for
+  next slide"); a failed or stopped run leaves it editable. Refresh does nothing.
+- Uploads: size limits (2 MB per file, 8 MB per request, 2000 characters per field). Each
+  upload is saved in its own private sub-folder of a per-run temporary folder, deleted
+  afterwards. A plain original file name is kept (so the barcode check, which reads file
+  NAMES, works unchanged); a name with a folder part, "..", control characters, padding
+  or over 120 characters is replaced by the tool's own name.
+- `lmd-web` ends with exit code 75 on "Restart for next slide" and 0 on a normal close.
+  The launcher treats exactly 75 as "update and start again".
+- Launcher (`launcher/LMD_fiducial_matching.command`): looks for conda on PATH and in
+  ~/miniconda3, ~/anaconda3, ~/miniforge3, ~/mambaforge, /opt/..., Homebrew Caskroom;
+  creates the environment on the first start; fetches `main` and fast-forwards on every
+  start; if the fetch or the fast-forward fails it says so and asks "Run the version you
+  have (id, date)?" (only a clear yes runs it); updates the environment only when
+  environment.yml or pyproject.toml changed after the pull. Test hooks: LMD_CONDA,
+  LMD_TOOL_DIR, LMD_ENV_NAME, LMD_ANSWER, LMD_NO_WAIT, LMD_BRANCH (used by the tests
+  only; never needed by operators).
+- The version stamp (item 15) is a LABEL, never a gate: unsaved changes are labelled, an
+  unreadable git gives "Version: UNKNOWN (could not read git)", and the run still goes on.
