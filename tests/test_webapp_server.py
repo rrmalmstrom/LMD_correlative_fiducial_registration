@@ -104,8 +104,19 @@ def test_a_busy_port_never_stops_the_server_starting():
 # ---------------------------------------------------------------------------
 
 
+def _front(server):
+    """The address of the front page: the token is part of it (item 17)."""
+    return f"/{server.token}/"
+
+
+def test_the_bare_address_without_the_token_serves_nothing(running_server):
+    status, _, body = _request(running_server, "GET", "/")
+    assert status == 404
+    assert b"<form" not in body.lower()
+
+
 def test_the_front_page_is_a_html_page(running_server):
-    status, content_type, body = _request(running_server, "GET", "/")
+    status, content_type, body = _request(running_server, "GET", _front(running_server))
     assert status == 200
     assert content_type.startswith("text/html")
     assert content_type.lower().replace(" ", "").endswith("charset=utf-8")
@@ -115,8 +126,8 @@ def test_the_front_page_is_a_html_page(running_server):
 
 
 def test_the_front_page_does_not_change_between_requests(running_server):
-    first = _request(running_server, "GET", "/")[2]
-    second = _request(running_server, "GET", "/")[2]
+    first = _request(running_server, "GET", _front(running_server))[2]
+    second = _request(running_server, "GET", _front(running_server))[2]
     assert first == second
 
 
@@ -138,24 +149,38 @@ def test_other_paths_are_refused_with_404_and_leak_nothing(running_server, path)
 
 
 def test_a_long_query_string_on_the_front_page_is_harmless(running_server):
-    status, _, body = _request(running_server, "GET", "/?x=" + "a" * 5000)
+    status, _, body = _request(
+        running_server, "GET", _front(running_server) + "?x=" + "a" * 5000
+    )
     assert status == 200
     assert b"Traceback" not in body
 
 
-def test_a_double_slash_gives_the_front_page_and_nothing_else(running_server):
+def test_a_double_slash_still_needs_the_token(running_server):
     """Python's own request parser turns a leading "//" into "/" before our
-    code sees it (a deliberate Python safety fix), so this is the front page
-    and exposes no other file or folder."""
+    code sees it (a deliberate Python safety fix). So "//TOKEN/" is the same
+    as "/TOKEN/" (still needs the token), and "//" alone has no token."""
     status, _, body = _request(running_server, "GET", "//")
-    assert status == 200
-    assert body == _request(running_server, "GET", "/")[2]
+    assert status == 404
+    assert b"<form" not in body.lower()
+    status, _, _ = _request(running_server, "GET", "//wrongtoken/")
+    assert status == 404
 
 
-@pytest.mark.parametrize("method", ["POST", "PUT", "DELETE", "PATCH"])
-def test_methods_other_than_get_are_refused_for_now(running_server, method):
-    status, _, body = _request(running_server, method, "/", body=b"x=1")
+@pytest.mark.parametrize("method", ["PUT", "DELETE", "PATCH"])
+def test_methods_other_than_get_and_post_are_refused(running_server, method):
+    status, _, body = _request(
+        running_server, method, _front(running_server), body=b"x=1"
+    )
     assert status == 405
+    assert b"Traceback" not in body
+
+
+def test_a_post_to_the_front_page_does_nothing(running_server):
+    status, _, body = _request(
+        running_server, "POST", _front(running_server), body=b"x=1"
+    )
+    assert status == 404
     assert b"Traceback" not in body
 
 
@@ -167,5 +192,5 @@ def test_a_broken_request_does_not_stop_the_server(running_server):
         raw.recv(4096)
     finally:
         raw.close()
-    status, _, _ = _request(running_server, "GET", "/")
+    status, _, _ = _request(running_server, "GET", _front(running_server))
     assert status == 200

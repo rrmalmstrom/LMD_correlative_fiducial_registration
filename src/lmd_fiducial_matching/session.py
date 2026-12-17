@@ -128,7 +128,9 @@ class _OrderedTextHandler(logging.Handler):
         self._buffer.write(self.format(record) + "\n")
 
 
-def run_captured(body: Callable[[], None]) -> RunOutput:
+def run_captured(
+    body: Callable[[], None], buffer: io.StringIO | None = None
+) -> RunOutput:
     """Run `body()` and return everything it showed, plus an exit code.
 
     stdout and stderr are redirected into ONE buffer (so their relative order
@@ -138,8 +140,14 @@ def run_captured(body: Callable[[], None]) -> RunOutput:
     An expected early ending (see `stop_message`) is appended to the text as
     its short message and reflected in `exit_code`; the process is never
     terminated. An unexpected exception propagates unchanged.
+
+    `buffer` (optional): a StringIO the caller already holds. The text then
+    appears in it AS IT HAPPENS, so a browser page can show a run's output
+    while the run is still going (and while it waits at a question), instead
+    of only at the end.
     """
-    buffer = io.StringIO()
+    if buffer is None:
+        buffer = io.StringIO()
     root = logging.getLogger()
     handler = _OrderedTextHandler(buffer)
     previous_level = root.level
