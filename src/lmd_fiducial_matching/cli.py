@@ -75,6 +75,7 @@ from lmd_fiducial_matching.qc import (
 )
 from lmd_fiducial_matching.reporting import generate_qc_report
 from lmd_fiducial_matching.session import QCFailed, stop_message
+from lmd_fiducial_matching.version import version_line
 from lmd_fiducial_matching.writer import write_palmrobo
 
 
@@ -414,6 +415,11 @@ def run_registration(
       17. write_palmrobo(...) -- the final LMD-importable output file.
           Only ever reached if step 15's QC gate passed.
     """
+    # The version line is the FIRST thing on screen, even if the run stops a
+    # moment later, so every outcome says which code was running (item 15).
+    version = version_line()
+    print(version)
+
     # Exactly one way of saying where results go: a file path (`output_path`,
     # the original behaviour) or a folder (`output_dir`, the tool then chooses
     # the three file names from the barcode). Checked before anything else so a
@@ -556,6 +562,7 @@ def run_registration(
         qc_result=qc_result,
         plots_pdf_path=plots_pdf_path,
         run_metadata={
+            "Version": version.removeprefix("Version: "),
             "lmd_fiducials_path": str(lmd_fiducials_path),
             "instrument_path": str(instrument_path),
             "instrument_type": instrument_type,
@@ -812,6 +819,10 @@ def run_preview_qc(
     terminal by preview_main, and written verbatim to
     `output_dir/preview_qc_report.md`).
     """
+    # Version line first, as in run_registration (item 15).
+    version = version_line()
+    print(version)
+
     # Barcode check FIRST, before the output folder is even created. Optional
     # here: with no barcode the report says "NOT CHECKED". The LMD fiducials
     # file does not exist yet at this stage, so only the instrument file is
@@ -909,6 +920,7 @@ def run_preview_qc(
         qc_result=qc_result,
         plots_pdf_path=plots_pdf_path,
         run_metadata={
+            "Version": version.removeprefix("Version: "),
             "instrument_path": str(instrument_path),
             "instrument_type": instrument_type,
             "intended_fiducials_path": str(intended_fiducials_path),

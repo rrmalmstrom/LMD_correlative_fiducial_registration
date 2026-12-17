@@ -236,7 +236,10 @@ def test_a_folder_problem_comes_out_of_run_captured_as_short_text(tmp_path):
     a_file.write_text("x")
     out = run_captured(lambda: _register(tmp_path, str(a_file)))
     assert out.exit_code == 1
-    assert out.text.lstrip().startswith("Stopped: ")
+    # The version line (item 15) comes first; the short stop message follows
+    # it and is the last thing on screen.
+    assert out.text.lstrip().startswith("Version: ")
+    assert out.text.rstrip().splitlines()[-1].startswith("Stopped: ")
     assert "taken.txt" in out.text
 
 
