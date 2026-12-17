@@ -119,6 +119,7 @@ def world(tmp_path):
             "LMD_TOOL_DIR": str(tool),
             "LMD_CONDA": str(conda),
             "LMD_ENV_NAME": "lmd-test-env",
+            "LMD_BRANCH": "main",  # a real launcher_branch.txt must not leak in
             "LMD_NO_WAIT": "1",
             "HOME": str(tmp_path / "home"),
         }
@@ -153,6 +154,38 @@ def _set_web_codes(world, *codes):
 def _push_new_commit(world, name="two"):
     (world.remote / "README").write_text(name + "\n")
     _git(world.remote, "commit", "-q", "-am", name)
+
+
+def test_branch_defaults_to_main_and_the_test_file_can_change_it(world, tmp_path):
+    # Copy the script to a private "launcher" folder so a launcher_branch.txt
+    # can be placed next to it without touching the real repository.
+    private = tmp_path / "private" / "launcher"
+    private.mkdir(parents=True)
+    script = _write_executable(
+        private / "LMD_fiducial_matching.command", _LAUNCHER.read_text()
+    )
+    (world.fake / "envs.txt").write_text("lmd-test-env  /fake\n")
+    _set_web_codes(world, 0)
+    world.env.pop("LMD_BRANCH")  # this test is about the file/default logic
+
+    def run():
+        return subprocess.run(
+            ["bash", str(script)],
+            env=world.env,
+            capture_output=True,
+            text=True,
+            timeout=_LIMIT,
+        )
+
+    done = run()
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert "TEST: using branch" not in done.stdout
+
+    # a branch that does not exist on the fake GitHub: the update cannot be
+    # applied, so the launcher asks (and with no answer does not start).
+    (private / "launcher_branch.txt").write_text("development\n")
+    done = run()
+    assert "TEST: using branch 'development', not 'main'" in done.stdout
 
 
 def test_the_script_is_executable_and_has_valid_syntax():

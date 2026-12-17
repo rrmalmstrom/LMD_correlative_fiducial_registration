@@ -20,7 +20,6 @@
 # use that to run this file against a fake conda and a fake git folder.
 
 ENV_NAME="${LMD_ENV_NAME:-lmd-fiducial-matching}"
-BRANCH="${LMD_BRANCH:-main}"
 RESTART_CODE=75
 CONDA_LINK="https://docs.conda.io/en/latest/miniconda.html"
 
@@ -28,6 +27,17 @@ CONDA_LINK="https://docs.conda.io/en/latest/miniconda.html"
 # tool itself is one level up.
 SELF_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 TOOL_DIR="${LMD_TOOL_DIR:-$(cd "$SELF_DIR/.." && pwd)}"
+
+# Which branch to fetch. Normal users get "main". TEST ONLY: a double-click
+# cannot pass settings, so if a file named "launcher_branch.txt" exists in the
+# launcher folder (it is ignored by git), its first line is the branch to use
+# instead, for example "development". The LMD_BRANCH setting wins over the file.
+# The chosen branch is always printed so it cannot be missed.
+BRANCH="${LMD_BRANCH:-}"
+if [ -z "$BRANCH" ] && [ -f "$SELF_DIR/launcher_branch.txt" ]; then
+  BRANCH="$(head -n 1 "$SELF_DIR/launcher_branch.txt" | tr -d '[:space:]')"
+fi
+BRANCH="${BRANCH:-main}"
 
 say() { printf '\n%s\n' "$*"; }
 
@@ -92,7 +102,11 @@ fi
 # ------------------------------------------------------------ 3. update, 4. run
 while true; do
   deps_before="$(cat "$TOOL_DIR/environment.yml" "$TOOL_DIR/pyproject.toml" 2>/dev/null | cksum)"
-  say "Checking for a newer version of the tool..."
+  if [ "$BRANCH" = "main" ]; then
+    say "Checking for a newer version of the tool..."
+  else
+    say "Checking for a newer version of the tool (TEST: using branch '$BRANCH', not 'main')..."
+  fi
   update_ok=1
   if ! git -C "$TOOL_DIR" fetch origin "$BRANCH" >/dev/null 2>&1; then
     update_ok=0

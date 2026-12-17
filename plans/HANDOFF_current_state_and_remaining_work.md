@@ -116,6 +116,17 @@ Built, NOT yet run by the operator:
   changed, loops on exit code 75. Tested only against a fake conda and a throw-away git
   repo (`tests/test_launcher.py`, 5 tests). NEVER tried on a real Mac by double-click.
 
+## UPDATE 2026-12-17 (later): launcher test setting; decisions
+
+- The launcher now reads an optional file `launcher/launcher_branch.txt` (git-ignored; first
+  line = branch name, e.g. `development`) so the operator can double-click-test the launcher
+  against `development` while `main` is still old. It prints "TEST: using branch ..." when
+  not on `main`. DELETE that file (or merge to `main`) before real lab use. `LMD_BRANCH`
+  still wins over the file. Test: `tests/test_launcher.py` (7 tests).
+- Operator decisions: Check C (LF vs CRLF on the real LMD) is DEFERRED; he is testing it
+  separately and says a change would be simple. Apple Silicon vs Intel: NOT a concern (only
+  one Mac type is sold now), do not plan for both.
+
 ## WHAT THE OPERATOR STILL HAS TO DO (manual checks)
 
 - Manual check C (item 6): does the real LMD accept an LF-only output file?
