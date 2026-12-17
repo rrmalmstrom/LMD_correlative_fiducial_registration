@@ -134,6 +134,11 @@ Built, NOT yet run by the operator:
   thresholds are calibrated. Because the launcher re-runs the environment update only when
   those two files change, the next launcher start on his Mac will update the environment
   once (expected, harmless: the installed versions already satisfy the limits).
+  OPERATOR CONFIRMED the Packages line on screen in the page (Version: 2ef1815 then Packages:
+  python 3.14.8, numpy 2.5.4, scipy 1.18.1, scikit-image 0.26.0, matplotlib 3.11.2, pyyaml 6.0.3).
+  The launcher's "requirements changed, updating the setup" step has still NOT been seen on a
+  real Mac (his Mac already had the commit because it was made there); the new-user tester's
+  first run, or a later pull on another Mac, will show it.
 - OPERATOR DECISIONS 2026-12-17: NO barcode lock after a run starts (item 24 closed). Check K
   (first-time user) will be done on `development` with one extra `git checkout development`
   line, because `main` is still old and a clone gives `main`.
