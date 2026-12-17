@@ -555,3 +555,37 @@ was dropped when conda was chosen as the prerequisite above.)
   only; never needed by operators).
 - The version stamp (item 15) is a LABEL, never a gate: unsaved changes are labelled, an
   unreadable git gives "Version: UNKNOWN (could not read git)", and the run still goes on.
+
+## CORRECTIONS 2026-12-17 (found when the operator first tried the page)
+
+- NO Yes/No BUTTONS. The earlier "pseudo terminal" note above that says "Yes / No
+  BUTTONS" is SUPERSEDED by the operator's later direction (see "SIMPLIFICATION ...
+  supersedes the question-as-data design"): the page behaves like the command line.
+  A question shows a text box ("Your answer (y/n), then press Return:"); what the
+  operator TYPES is handed to the question exactly as `input()` would hand it; only
+  "y" or "yes" is yes, anything else (blank included) is no. Built wrongly first
+  (buttons), fixed in d97ee96. When two notes disagree, the LATER operator direction
+  wins; check for that before building.
+- NO DEFAULT INSTRUMENT TYPE. The page's instrument list starts on an empty
+  "Choose..." line; a run without a choice is refused in plain words (the command line
+  already required --instrument-type). General rule: the tool never picks an answer
+  for the operator (same principle as the barcode, the output folder and the
+  overwrite question).
+- A file that does not fit the chosen instrument type stops with ONE plain sentence
+  ("Stopped: The instrument file 'x' cannot be read as type 'generic_csv': it has no
+  'name' column ... Check that Instrument type matches the file."), via
+  `parsers.InstrumentFileProblem` (a ValueError subclass) and `session.stop_message`.
+  Same text on the page and the command line. Only the generic CSV reader was changed;
+  the PALMRobo reader already raised plain ValueErrors (those still show as a
+  traceback and could get the same treatment later).
+- TEST SPEED: `tests/conftest.py` replaces the QC plots drawing with an instant
+  placeholder file in every test except tests/test_plotting.py and tests marked
+  `@pytest.mark.real_plots` (two in tests/test_cli.py). The whole suite went from
+  about 58 s to about 25 s. Real PDF drawing is still checked (page counts 3 and 2).
+- THE OPERATOR'S POINT ABOUT TESTING (2026-12-17, he was annoyed): do NOT make a tiny
+  change and then run the whole suite out of reflex. It is wasteful and overly
+  paranoid: in an interactive session every full run makes him wait about a minute,
+  and nearly all of the ~700 tests have nothing to do with the small change. After a
+  small change run at most the one or two test files that cover it, or nothing for an
+  obviously safe change (wording, notes). Do not run the full suite as a habit, and not
+  before every commit either, unless the change was wide.
