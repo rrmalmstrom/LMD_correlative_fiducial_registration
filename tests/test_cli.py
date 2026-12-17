@@ -790,6 +790,7 @@ def test_run_registration_creates_missing_output_directory(tmp_path):
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.real_plots
 def test_run_registration_always_produces_plots_and_qc_report(tmp_path):
     """Per plan Section 3.7 ("always generate this plot for every run")
     and Section 3.8 ("write this to a .md file alongside the CLI's output
@@ -1218,6 +1219,7 @@ def test_run_preview_qc_report_includes_caveat_text(tmp_path):
     assert "intended/etched" in report_text
 
 
+@pytest.mark.real_plots
 def test_run_preview_qc_skips_targets_plot_when_no_targets(tmp_path):
     """The targets-overview page is skipped (per Section 3.8.1 / 3.7's PDF
     design) when the preview instrument file has zero targets (a
