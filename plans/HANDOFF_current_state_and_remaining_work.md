@@ -128,6 +128,9 @@ Built, NOT yet run by the operator:
   the double-click the page showed the new commit id and the new file was in the folder).
   ALSO CONFIRMED: "Restart for next slide" after a successful Preview run: the launcher looped
   back through the update step and a new browser page opened by itself with an empty form.
+  CHECK F CONFIRMED (2026-12-17): with the page running, curl to the Mac's own Wi-Fi address
+  (192.168.4.209) failed to connect while curl to 127.0.0.1 returned the page, and a separate
+  computer on the network could not load it. (VPN was off for the test.)
   Still NOT tried: the network-unplugged "Run the version you have?" question, and the
   launcher against `main` (main is still old until the operator merges).
 - Operator decisions: Check C (LF vs CRLF on the real LMD) is DEFERRED; he is testing it
