@@ -42,6 +42,26 @@ def _wait(predicate, seconds=3):
     return False
 
 
+def test_starting_the_server_never_asks_the_network_for_the_computers_name(
+    monkeypatch,
+):
+    """Python's HTTPServer normally looks up this computer's full name (a network
+    question) while starting. On some machines, notably GitHub's Mac test
+    machines, that question can hang for a long time, so the page never opened.
+    The tool never uses that name, so it must not ask."""
+    import socket
+
+    def refuse(*args, **kwargs):
+        raise AssertionError("the network was asked for the computer's name")
+
+    monkeypatch.setattr(socket, "getfqdn", refuse)
+    server = webapp.make_server()
+    try:
+        assert server.server_address[0] == "127.0.0.1"
+    finally:
+        server.server_close()
+
+
 def test_the_restart_exit_code_is_a_distinct_nonzero_number():
     assert RESTART_EXIT_CODE not in (0, 1, 2, 130)
     assert 1 < RESTART_EXIT_CODE < 126

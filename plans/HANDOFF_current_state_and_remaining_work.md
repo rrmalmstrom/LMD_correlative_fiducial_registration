@@ -139,6 +139,16 @@ Built, NOT yet run by the operator:
   The launcher's "requirements changed, updating the setup" step has still NOT been seen on a
   real Mac (his Mac already had the commit because it was made there); the new-user tester's
   first run, or a later pull on another Mac, will show it.
+- MACOS CI DIAGNOSIS 2026-12-17 (HYPOTHESIS, NOT CONFIRMED until the next GitHub run): the operator
+  pasted the macOS log. 723 of 726 tests PASS; the ONLY failures are 3 tests that start the web
+  server through `webapp.main` (`test_web_main.py`: browser never asked to open / nothing printed
+  within 8 s). All other web tests (they use `make_server` directly) pass, so the server works
+  but `main()` was slow to get going on the runner. Best guess: `http.server.HTTPServer.server_bind`
+  calls `socket.getfqdn()` (a network name lookup) which can hang on GitHub's Mac runners. Fix
+  pushed: `_Server.server_bind` binds without `getfqdn` (test: `test_starting_the_server_never_asks_
+  the_network_for_the_computers_name`). If the 3 tests STILL fail on macOS after this push, the cause
+  is something else (next suspects: `webbrowser`/the runner's missing display, 8 s limits too short
+  on a slow runner); ask the operator for the new log (only the FAILURES section is needed).
 - OPERATOR REPORT 2026-12-17: the output-folder helper text and the Quit button WORK (manual
   test, confirmed). He ALSO reported that the GitHub macOS test job has NEVER passed, while the
   Ubuntu job always passes. The cause is UNKNOWN (the agent cannot read GitHub logs; `gh` is not

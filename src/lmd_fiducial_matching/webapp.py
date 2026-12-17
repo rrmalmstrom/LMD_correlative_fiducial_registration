@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import json
 import secrets
+import socketserver
 import sys
 import threading
 import webbrowser
@@ -272,6 +273,17 @@ def render_page(token: str) -> str:
 
 class _Server(HTTPServer):
     """HTTPServer that carries the token, the run manager and the restart hook."""
+
+    def server_bind(self) -> None:
+        """Bind the socket WITHOUT Python's usual "what is this computer's full
+        name?" lookup (`socket.getfqdn`). That lookup is a network question; on
+        some machines (GitHub's Mac test machines were the proof) it can take a
+        very long time, so the page never opened. The tool never uses that
+        name: the address is always the fixed local address."""
+        socketserver.TCPServer.server_bind(self)
+        host, port = self.server_address[:2]
+        self.server_name = str(host)
+        self.server_port = port
 
     token: str
     manager: RunManager
