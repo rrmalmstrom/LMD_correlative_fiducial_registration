@@ -43,6 +43,7 @@ from lmd_fiducial_matching.core import (
     OperatorStop,
     OutputFolderProblem,
 )
+from lmd_fiducial_matching.parsers import InstrumentFileProblem
 
 
 class QCFailed(RuntimeError):
@@ -91,7 +92,9 @@ def stop_message(exception: BaseException) -> tuple[str, int] | None:
             "output) says which check failed and why.",
             1,
         )
-    if isinstance(exception, (BarcodeProblem, OutputFolderProblem)):
+    if isinstance(
+        exception, (BarcodeProblem, OutputFolderProblem, InstrumentFileProblem)
+    ):
         return (f"Stopped: {exception}", 1)
     if isinstance(exception, KeyboardInterrupt):
         return ("Stopped: cancelled with Ctrl-C. No LMD file was written.", 130)
@@ -164,6 +167,7 @@ def run_captured(
                 QCFailed,
                 BarcodeProblem,
                 OutputFolderProblem,
+                InstrumentFileProblem,
                 KeyboardInterrupt,
                 EOFError,
                 FileNotFoundError,

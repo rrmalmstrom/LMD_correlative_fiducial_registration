@@ -303,6 +303,16 @@ def test_after_a_failed_run_the_form_works_again(make_page):
     assert page.wait_for(lambda s: s["status"] == "done")
 
 
+def test_the_page_has_a_text_box_for_answers_and_no_yes_no_buttons(make_page):
+    """The page behaves like the command line prompt: the operator TYPES the
+    answer (y or yes counts as yes). There are no Yes / No buttons."""
+    text = make_page().get("/tok123/")[2].decode("utf-8")
+    assert 'id="answer_text"' in text
+    assert 'id="answer_send"' in text
+    assert 'id="yes"' not in text and 'id="no"' not in text
+    assert ">Yes<" not in text and ">No<" not in text
+
+
 def test_questions_are_answered_through_the_page(make_page):
     answers = []
 
@@ -363,6 +373,35 @@ def test_the_banner_text_is_served_by_python(make_page):
     assert b"Register" in body and b"LMD file" in body
     status, _, body = page.get("/tok123/banner?lmd=0")
     assert b"Preview" in body
+
+
+def test_the_instrument_list_has_no_default_choice(make_page):
+    """The operator must choose the instrument type: the list starts on an empty
+    "Choose..." line (value ""), and no real type is pre-selected."""
+    import re
+
+    text = make_page().get("/tok123/")[2].decode("utf-8")
+    select = re.search(r'<select id="instrument_type".*?</select>', text, re.S).group(0)
+    options = re.findall(r"<option([^>]*)>(.*?)</option>", select)
+    first_attributes, first_label = options[0]
+    assert 'value=""' in first_attributes
+    assert "Choose" in first_label
+    # The empty line is the one that starts selected; no real type is.
+    assert "selected" in first_attributes
+    for attributes, label in options[1:]:
+        assert "selected" not in attributes, label
+        assert 'value=""' not in attributes, label
+
+
+def test_a_run_without_an_instrument_type_is_refused_in_plain_words(make_page):
+    ran = []
+    page = make_page(engine=lambda plan, paths, ask: ran.append(1))
+    fields = _fields()
+    fields["instrument_type"] = ""
+    status, _, body = page.post_run(fields, _files())
+    assert status == 400
+    assert "Instrument type" in json.loads(body)["problem"]
+    assert ran == []
 
 
 def test_the_instrument_types_in_the_form_come_from_the_registry(make_page):

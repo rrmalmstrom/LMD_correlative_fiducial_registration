@@ -463,6 +463,13 @@ def build_target_metadata_rows(
 _GENERIC_CSV_EXPECTED_HEADER = ["name", "x", "y"]
 
 
+class InstrumentFileProblem(ValueError):
+    """The instrument file does not fit the chosen instrument type. Its message
+    is one plain sentence for the operator; the run ends with that sentence
+    (see session.stop_message), never with a Python error name. A ValueError
+    subclass, so existing callers that catch ValueError keep working."""
+
+
 def parse_generic_csv(path: str | Path) -> list[Point]:
     """Parse a plain `name,x,y` header CSV into a list of Point (plan
     Section 2.4). This is the TEMPLATE to copy/adapt when onboarding a new
@@ -484,15 +491,54 @@ def parse_generic_csv(path: str | Path) -> list[Point]:
     # the operating system's default code page.
     with open(path, newline="", encoding="utf-8-sig") as f:
         reader = csv.DictReader(f)
-        points = [
-            Point(
-                name=row["name"],
-                x=float(row["x"]),
-                y=float(row["y"]),
-                is_fiducial=True,
+        header = reader.fieldnames
+        if not header:
+            raise InstrumentFileProblem(
+                f"The instrument file '{path.name}' is empty (no header line). "
+                "Check that the right file was chosen."
             )
-            for row in reader
+        missing = [
+            column for column in _GENERIC_CSV_EXPECTED_HEADER if column not in header
         ]
+        if missing:
+            raise InstrumentFileProblem(
+                f"The instrument file '{path.name}' cannot be read as type "
+                f"'generic_csv': it has no "
+                + " or ".join(f"'{column}'" for column in missing)
+                + " column (it needs the columns name,x,y). "
+                "Check that Instrument type matches the file."
+            )
+        points = []
+        for row in reader:
+            # reader.line_num is the file line this row ended on (header = 1).
+            line = reader.line_num
+            values = {
+                column: row.get(column) for column in _GENERIC_CSV_EXPECTED_HEADER
+            }
+            blank = [column for column, value in values.items() if value in (None, "")]
+            if blank:
+                raise InstrumentFileProblem(
+                    f"The instrument file '{path.name}', line {line}: the value for "
+                    + " and ".join(f"'{column}'" for column in blank)
+                    + " is missing."
+                )
+            coordinates = {}
+            for column in ("x", "y"):
+                try:
+                    coordinates[column] = float(values[column])
+                except ValueError:
+                    raise InstrumentFileProblem(
+                        f"The instrument file '{path.name}', line {line}: "
+                        f"'{column}' must be a number, but it is '{values[column]}'."
+                    ) from None
+            points.append(
+                Point(
+                    name=values["name"],
+                    x=coordinates["x"],
+                    y=coordinates["y"],
+                    is_fiducial=True,
+                )
+            )
     return points
 
 

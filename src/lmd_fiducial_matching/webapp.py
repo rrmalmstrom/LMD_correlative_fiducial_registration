@@ -125,8 +125,9 @@ _PAGE_TEMPLATE = """<!DOCTYPE html>
 <h2>Output</h2>
 <div id="panel"></div>
 <div id="answers">
-  <button id="yes" type="button">Yes</button>
-  <button id="no" type="button">No</button>
+  <label for="answer_text">Your answer (y/n), then press Return:</label>
+  <input id="answer_text" type="text" autocomplete="off" maxlength="200">
+  <button id="answer_send" type="button">Answer</button>
 </div>
 <div id="afterrun" style="display:none">
   <button id="restart" type="button">Restart for next slide</button>
@@ -173,8 +174,18 @@ async function answer(text) {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ answer: text }) });
 }
-$("yes").addEventListener("click", () => answer("yes"));
-$("no").addEventListener("click", () => answer("no"));
+// Like the command line prompt: the operator TYPES the answer; the program
+// decides what it means (only y or yes is yes).
+async function sendTypedAnswer() {
+  const box = $("answer_text");
+  const typed = box.value;
+  box.value = "";
+  await answer(typed);
+}
+$("answer_send").addEventListener("click", sendTypedAnswer);
+$("answer_text").addEventListener("keydown", (e) => {
+  if (e.key === "Enter") { e.preventDefault(); sendTypedAnswer(); }
+});
 
 $("restart").addEventListener("click", async () => {
   await fetch(BASE + "restart", { method: "POST" });
@@ -191,7 +202,10 @@ async function poll() {
       panel.textContent = s.text;
       if (atBottom) panel.scrollTop = panel.scrollHeight;
     }
-    $("answers").classList.toggle("show", s.question !== null);
+    const asking = s.question !== null;
+    const wasShown = $("answers").classList.contains("show");
+    $("answers").classList.toggle("show", asking);
+    if (asking && !wasShown) $("answer_text").focus();
     const running = s.status === "running" || s.status === "asking";
     const frozen = s.locked || running;
     document.querySelectorAll("#form input, #form select, #run").forEach((el) => {
@@ -209,7 +223,12 @@ poll();
 
 
 def _instrument_options() -> str:
-    return "".join(
+    """The instrument list. It starts on an EMPTY "Choose..." line and no real
+    type is pre-selected: the operator must choose one, and the run is refused
+    (webform.plan_run) until they do. A silent default here could read a file
+    with the wrong reader."""
+    choose = '<option value="" selected disabled>Choose...</option>'
+    return choose + "".join(
         f'<option value="{escape(name)}">{escape(name)}</option>'
         for name in sorted(INSTRUMENT_REGISTRY)
     )

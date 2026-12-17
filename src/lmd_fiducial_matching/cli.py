@@ -58,6 +58,7 @@ from lmd_fiducial_matching.core import (
     split_fiducials_and_targets,
 )
 from lmd_fiducial_matching.parsers import (
+    InstrumentFileProblem,
     build_target_metadata_rows,
     extract_row_metadata,
     parse_palmrobo,
@@ -648,6 +649,7 @@ def _run_cli(func) -> None:
         QCFailed,
         BarcodeProblem,
         OutputFolderProblem,
+        InstrumentFileProblem,
         KeyboardInterrupt,
         EOFError,
         FileNotFoundError,

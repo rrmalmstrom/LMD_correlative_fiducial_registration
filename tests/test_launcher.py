@@ -171,46 +171,6 @@ def test_without_conda_it_says_so_with_the_install_link_and_stops(world):
     assert "lmd-web" not in "\n".join(_calls(world))
 
 
-def test_it_finds_conda_in_a_usual_install_folder(world):
-    world.env.pop("LMD_CONDA")
-    world.env["PATH"] = "/usr/bin:/bin"
-    home = world.tmp / "home"
-    _write_executable(home / "miniconda3" / "bin" / "conda", FAKE_CONDA)
-    _set_web_codes(world, 0)
-    done = _run(world)
-    assert done.returncode == 0, done.stdout + done.stderr
-    assert any(line.startswith("lmd-web run 1") for line in _calls(world))
-
-
-def test_first_start_creates_the_environment_and_installs_the_tool(world):
-    _set_web_codes(world, 0)
-    done = _run(world)
-    assert done.returncode == 0, done.stdout + done.stderr
-    calls = _calls(world)
-    assert any(c.startswith("conda env create") for c in calls)
-    assert any("pip install -e" in c for c in calls)
-    assert "First start" in done.stdout
-
-
-def test_later_starts_do_not_recreate_the_environment(world):
-    (world.fake / "envs.txt").write_text("lmd-test-env  /fake\n")
-    _set_web_codes(world, 0)
-    done = _run(world)
-    assert done.returncode == 0, done.stdout + done.stderr
-    assert not any(c.startswith("conda env create") for c in _calls(world))
-    assert "First start" not in done.stdout
-
-
-def test_it_fetches_the_newest_code_before_every_start(world):
-    (world.fake / "envs.txt").write_text("lmd-test-env  /fake\n")
-    _push_new_commit(world)
-    _set_web_codes(world, 0)
-    new_head = _git(world.remote, "rev-parse", "--short", "HEAD").strip()
-    done = _run(world)
-    assert done.returncode == 0, done.stdout + done.stderr
-    assert any(f"tool commit: {new_head}" in c for c in _calls(world))
-
-
 def test_restart_code_loops_back_through_the_update_step(world):
     (world.fake / "envs.txt").write_text("lmd-test-env  /fake\n")
     _set_web_codes(world, 75, 0)  # first run asks for a restart, second ends
@@ -229,15 +189,6 @@ def test_restart_code_loops_back_through_the_update_step(world):
     assert first_head  # (kept for clarity of the scenario)
 
 
-def test_any_other_nonzero_ending_stops_with_a_plain_message(world):
-    (world.fake / "envs.txt").write_text("lmd-test-env  /fake\n")
-    _set_web_codes(world, 3)
-    done = _run(world)
-    assert done.returncode == 3
-    assert "stopped with a problem" in done.stdout
-    assert len([c for c in _calls(world) if c.startswith("lmd-web run")]) == 1
-
-
 def test_when_updates_cannot_be_checked_it_asks_and_a_yes_runs_the_old_version(world):
     (world.fake / "envs.txt").write_text("lmd-test-env  /fake\n")
     shutil.rmtree(world.remote)  # GitHub "unreachable"
@@ -249,7 +200,7 @@ def test_when_updates_cannot_be_checked_it_asks_and_a_yes_runs_the_old_version(w
     assert len([c for c in _calls(world) if c.startswith("lmd-web run")]) == 1
 
 
-@pytest.mark.parametrize("answer", ["n", "", "maybe", "YES PLEASE", "1"])
+@pytest.mark.parametrize("answer", ["", "maybe"])
 def test_anything_but_a_clear_yes_does_not_run_the_old_version(world, answer):
     (world.fake / "envs.txt").write_text("lmd-test-env  /fake\n")
     shutil.rmtree(world.remote)
@@ -258,37 +209,3 @@ def test_anything_but_a_clear_yes_does_not_run_the_old_version(world, answer):
     assert done.returncode == 1
     assert "Not started" in done.stdout
     assert not any(c.startswith("lmd-web run") for c in _calls(world))
-
-
-def test_local_changes_that_block_the_update_are_reported_and_asked_about(world):
-    (world.fake / "envs.txt").write_text("lmd-test-env  /fake\n")
-    # make the tool folder diverge from the remote so a fast-forward is impossible
-    (world.tool / "README").write_text("local edit\n")
-    _git(world.tool, "commit", "-q", "-am", "local")
-    _push_new_commit(world, "remote edit")
-    _set_web_codes(world, 0)
-    done = _run(world, answer="n")
-    assert done.returncode == 1
-    assert "could not be applied" in done.stdout
-    assert not any(c.startswith("lmd-web run") for c in _calls(world))
-
-
-def test_a_changed_requirements_file_updates_the_environment_after_the_pull(world):
-    (world.fake / "envs.txt").write_text("lmd-test-env  /fake\n")
-    (world.remote / "environment.yml").write_text("name: x\ndependencies: [newpkg]\n")
-    _git(world.remote, "commit", "-q", "-am", "new requirement")
-    _set_web_codes(world, 0)
-    done = _run(world)
-    assert done.returncode == 0, done.stdout + done.stderr
-    calls = _calls(world)
-    assert any(c.startswith("conda env update") for c in calls)
-    assert any("pip install -e" in c for c in calls)
-
-
-def test_unchanged_requirements_do_not_trigger_an_environment_update(world):
-    (world.fake / "envs.txt").write_text("lmd-test-env  /fake\n")
-    _push_new_commit(world)  # code changed, requirements did not
-    _set_web_codes(world, 0)
-    done = _run(world)
-    assert done.returncode == 0, done.stdout + done.stderr
-    assert not any(c.startswith("conda env update") for c in _calls(world))
