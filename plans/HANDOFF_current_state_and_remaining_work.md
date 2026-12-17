@@ -139,7 +139,14 @@ Built, NOT yet run by the operator:
   The launcher's "requirements changed, updating the setup" step has still NOT been seen on a
   real Mac (his Mac already had the commit because it was made there); the new-user tester's
   first run, or a later pull on another Mac, will show it.
-- MACOS CI DIAGNOSIS 2026-12-17 (HYPOTHESIS, NOT CONFIRMED until the next GitHub run): the operator
+- MACOS CI FIXED AND CONFIRMED 2026-12-17: the operator re-ran the GitHub jobs for commit 94455f8
+  (the first attempt was cancelled by GitHub or by hand, which proves nothing) and the macOS job
+  COMPLETED SUCCESSFULLY. So the `getfqdn` hypothesis below was right (or at least the fix cured it).
+  It had been red since the web page code was added (the operator noticed: green until about 10:30 pm
+  on 2026-12-16). The Ubuntu job was always green. The old end-of-project step "check macOS CI once"
+  is therefore DONE for this commit; look at the macOS job again after any later push that touches
+  the web start code.
+- MACOS CI DIAGNOSIS 2026-12-17 (was a hypothesis, now confirmed by the green run above): the operator
   pasted the macOS log. 723 of 726 tests PASS; the ONLY failures are 3 tests that start the web
   server through `webapp.main` (`test_web_main.py`: browser never asked to open / nothing printed
   within 8 s). All other web tests (they use `make_server` directly) pass, so the server works
