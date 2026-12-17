@@ -28,6 +28,7 @@ test = [
 [project.scripts]
 lmd-register = "lmd_fiducial_matching.cli:main"
 lmd-preview-qc = "lmd_fiducial_matching.cli:preview_main"
+lmd-web = "lmd_fiducial_matching.webapp:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]

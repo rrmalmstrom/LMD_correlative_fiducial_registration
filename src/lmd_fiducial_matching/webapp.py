@@ -28,6 +28,9 @@ from __future__ import annotations
 
 import json
 import secrets
+import sys
+import threading
+import webbrowser
 from html import escape
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from typing import Callable
@@ -45,6 +48,11 @@ from lmd_fiducial_matching.webrun import RunManager, real_engine
 
 # The one address the server may ever use: this computer only.
 LOCAL_ADDRESS = "127.0.0.1"
+
+# The program ends with this exit code when the operator presses "Restart for
+# next slide". The launcher (item 20) treats exactly this code as "pull the
+# latest code and start again"; any other ending means "the operator is done".
+RESTART_EXIT_CODE = 75
 
 # Questions are tiny; refuse anything bigger than this for them.
 _MAX_ANSWER_BYTES = 4096
@@ -390,3 +398,58 @@ def page_address(server: _Server) -> str:
     """The address the operator opens: local address, this run's port, token."""
     host, port = server.server_address[:2]
     return f"http://{host}:{port}/{server.token}/"
+
+
+def _wait_for_restart_or_close(
+    server: _Server, restart_requested: threading.Event
+) -> None:
+    """Serve until the operator presses "Restart for next slide" or closes the
+    program (Ctrl-C in the terminal window). The server runs in a helper
+    thread so this function can wait on the restart signal; a wait with a
+    timeout keeps Ctrl-C responsive."""
+    thread = threading.Thread(
+        target=lambda: server.serve_forever(poll_interval=0.1), daemon=True
+    )
+    thread.start()
+    try:
+        while not restart_requested.wait(timeout=0.2):
+            pass
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Entry point for the `lmd-web` console script: start the page.
+
+    Prints the address (so it can be opened by hand if the browser does not
+    open), asks the browser to open it, and runs until the operator closes the
+    program (exit code 0) or presses "Restart for next slide" (exit code
+    `RESTART_EXIT_CODE`, which the launcher treats as "update and start
+    again"). The page and the terminal window show the same tool output.
+    """
+    restart_requested = threading.Event()
+    server = make_server(on_restart=restart_requested.set)
+    address = page_address(server)
+    print(
+        f"LMD fiducial matching is running. Open this address in your browser:\n{address}"
+    )
+    print("To stop the tool, close this window or press Ctrl-C.")
+    try:
+        webbrowser.open(address)
+    except Exception:  # noqa: BLE001 - the address is printed; opening is a convenience
+        print(
+            "(Your browser could not be opened automatically; use the address above.)"
+        )
+    try:
+        _wait_for_restart_or_close(server, restart_requested)
+    except KeyboardInterrupt:
+        server.manager.abandon()
+        print("\nStopped.")
+        return 0
+    return RESTART_EXIT_CODE if restart_requested.is_set() else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
