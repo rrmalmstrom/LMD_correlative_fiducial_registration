@@ -139,7 +139,15 @@ Built, NOT yet run by the operator:
   The launcher's "requirements changed, updating the setup" step has still NOT been seen on a
   real Mac (his Mac already had the commit because it was made there); the new-user tester's
   first run, or a later pull on another Mac, will show it.
-- OPERATOR REQUEST 2026-12-17 (built, NOT yet confirmed by him): (1) output folder: a web page
+- OPERATOR REPORT 2026-12-17: the output-folder helper text and the Quit button WORK (manual
+  test, confirmed). He ALSO reported that the GitHub macOS test job has NEVER passed, while the
+  Ubuntu job always passes. The cause is UNKNOWN (the agent cannot read GitHub logs; `gh` is not
+  installed). The earlier plan to "check macOS CI once at the end" is therefore superseded: it
+  is a real open problem to diagnose. Needed from him: the red step's error text from the macOS
+  job (Actions tab -> newest run -> the macOS job -> the red step). Local Mac tests all pass, so
+  suspects are CI-runner differences (Python 3.12 vs local 3.14, a different macOS/BLAS, git or
+  browser behaviour on the runner), not the tool itself.
+- (earlier entry, now confirmed working) OPERATOR REQUEST 2026-12-17: (1) output folder: a web page
   cannot learn a folder's real path, so no folder chooser; the Results box now shows the Finder
   steps (right-click, hold Option, "Copy ... as Pathname", paste), nothing pre-filled, no
   remembered folder (operator chose "option A, helper text"). (2) "Quit the tool" button at the
