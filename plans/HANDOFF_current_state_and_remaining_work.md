@@ -126,6 +126,8 @@ Built, NOT yet run by the operator:
 - OPERATOR CONFIRMED (2026-12-17): launcher double-click works on his real Mac: opened the
   page, and the UPDATE step was proven (Mac one commit behind GitHub `development`; after
   the double-click the page showed the new commit id and the new file was in the folder).
+  ALSO CONFIRMED: "Restart for next slide" after a successful Preview run: the launcher looped
+  back through the update step and a new browser page opened by itself with an empty form.
   Still NOT tried: the network-unplugged "Run the version you have?" question, and the
   launcher against `main` (main is still old until the operator merges).
 - Operator decisions: Check C (LF vs CRLF on the real LMD) is DEFERRED; he is testing it
