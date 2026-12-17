@@ -123,6 +123,11 @@ Built, NOT yet run by the operator:
   against `development` while `main` is still old. It prints "TEST: using branch ..." when
   not on `main`. DELETE that file (or merge to `main`) before real lab use. `LMD_BRANCH`
   still wins over the file. Test: `tests/test_launcher.py` (7 tests).
+- OPERATOR CONFIRMED (2026-12-17): launcher double-click works on his real Mac: opened the
+  page, and the UPDATE step was proven (Mac one commit behind GitHub `development`; after
+  the double-click the page showed the new commit id and the new file was in the folder).
+  Still NOT tried: the network-unplugged "Run the version you have?" question, and the
+  launcher against `main` (main is still old until the operator merges).
 - Operator decisions: Check C (LF vs CRLF on the real LMD) is DEFERRED; he is testing it
   separately and says a change would be simple. Apple Silicon vs Intel: NOT a concern (only
   one Mac type is sold now), do not plan for both.
