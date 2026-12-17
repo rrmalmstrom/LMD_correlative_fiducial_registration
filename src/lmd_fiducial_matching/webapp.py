@@ -432,21 +432,27 @@ def main(argv: list[str] | None = None) -> int:
     restart_requested = threading.Event()
     server = make_server(on_restart=restart_requested.set)
     address = page_address(server)
+    # flush=True everywhere: the tool now sits and waits, so text held back in
+    # Python's buffer (it is buffered whenever the output is not a plain
+    # screen) would look exactly like "nothing happens".
     print(
-        f"LMD fiducial matching is running. Open this address in your browser:\n{address}"
+        "LMD fiducial matching is running. Open this address in your browser:",
+        flush=True,
     )
-    print("To stop the tool, close this window or press Ctrl-C.")
+    print(address, flush=True)
+    print("To stop the tool, close this window or press Ctrl-C.", flush=True)
     try:
         webbrowser.open(address)
     except Exception:  # noqa: BLE001 - the address is printed; opening is a convenience
         print(
-            "(Your browser could not be opened automatically; use the address above.)"
+            "(Your browser could not be opened automatically; use the address above.)",
+            flush=True,
         )
     try:
         _wait_for_restart_or_close(server, restart_requested)
     except KeyboardInterrupt:
         server.manager.abandon()
-        print("\nStopped.")
+        print("\nStopped.", flush=True)
         return 0
     return RESTART_EXIT_CODE if restart_requested.is_set() else 0
 

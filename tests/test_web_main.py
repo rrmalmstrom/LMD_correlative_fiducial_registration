@@ -98,3 +98,41 @@ def test_the_console_script_is_declared():
     pyproject = Path(__file__).resolve().parent.parent / "pyproject.toml"
     scripts = tomllib.loads(pyproject.read_text(encoding="utf-8"))["project"]["scripts"]
     assert scripts["lmd-web"] == "lmd_fiducial_matching.webapp:main"
+
+
+def test_the_address_is_shown_at_once_not_held_back_in_a_buffer():
+    """The tool then sits and waits, so a held-back message looks exactly like
+    'nothing happens'. Run it for real with its output going to a pipe (where
+    Python buffers by default) and require the address within a few seconds."""
+    import os
+    import subprocess
+    import sys
+
+    env = dict(os.environ, BROWSER="true")  # opening the browser does nothing
+    env.pop("PYTHONUNBUFFERED", None)
+    process = subprocess.Popen(
+        [sys.executable, "-c", "from lmd_fiducial_matching.webapp import main; main()"],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        env=env,
+    )
+    try:
+        first_line = []
+        reader = threading.Thread(
+            target=lambda: first_line.append(process.stdout.readline()), daemon=True
+        )
+        reader.start()
+        reader.join(timeout=8)
+        assert first_line, "nothing was printed within 8 seconds"
+        assert "running" in first_line[0].lower()
+        second = []
+        reader = threading.Thread(
+            target=lambda: second.append(process.stdout.readline()), daemon=True
+        )
+        reader.start()
+        reader.join(timeout=3)
+        assert second and second[0].startswith("http://127.0.0.1:"), second
+    finally:
+        process.kill()
+        process.wait(timeout=5)
