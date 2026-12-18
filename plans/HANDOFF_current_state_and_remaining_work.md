@@ -48,9 +48,10 @@ Written 2026-12-16 so a new agent can continue. Read this first, then
 2. **Work one step at a time.** Give ONE instruction, wait for the answer, then
    the next. Do not stack questions, and do not ask a question when the operator
    has asked one: **answer the operator's question first, in plain words.**
-3. **Do not push to `main`.** All work goes on the `development` branch.
-   `main` must stay at `13e554f`. Operators will later pull `main`, so merging
-   to `main` is effectively a release and only the operator decides that.
+3. **Do not push to `main` on your own.** All work goes on the `development` branch.
+   Operators pull `main`, so merging to `main` is effectively a release and only the
+   operator decides that. (2026-12-17: the operator told the agent to fast-forward `main`
+   to `development`; `main` is now `0487859`, the same as `development`.)
    (2026-12-17: the operator said `development` may be pushed ANY time, without asking.)
 4. **Do not wait on the GitHub macOS CI job.** It is slow (queues for minutes).
    The operator decided: macOS CI is checked ONCE at the END of all the work, not
@@ -70,8 +71,11 @@ Written 2026-12-16 so a new agent can continue. Read this first, then
 
 - Repo: `/Users/RRMalmstrom/Desktop/Programming/LMD_fiducial_matching`
 - Remote: `https://github.com/rrmalmstrom/LMD_correlative_fiducial_registration.git`
-- `development` = `origin/development` = `aafc97f` (everything is pushed).
-- `main` = `origin/main` = `13e554f` (untouched; the operator alone decides a merge).
+- 2026-12-17 (end): `development` = `origin/development` = `main` = `origin/main` = `0487859`
+  ("Launcher: update the conda environment automatically ..."). The operator ordered the
+  merge ("merge with main and push"); it was a fast-forward. Operators who double-click the
+  launcher now get this code, and their first start does ONE environment update (no stamp
+  file yet). Earlier in this file, `aafc97f` / `13e554f` are history, no longer the heads.
 - Conda env for developing: `lmd-fiducial-matching`. After `git pull` (or when a new
   console command such as `lmd-web` was added) run `pip install -e ".[test]"` again,
   otherwise the new command does not exist (that is exactly why `lmd-web` "did nothing"
