@@ -76,6 +76,9 @@ Written 2026-12-16 so a new agent can continue. Read this first, then
   merge ("merge with main and push"); it was a fast-forward. Operators who double-click the
   launcher now get this code, and their first start does ONE environment update (no stamp
   file yet). Earlier in this file, `aafc97f` / `13e554f` are history, no longer the heads.
+  CI for this change: Ubuntu job green and macOS job green (both reported by the operator,
+  2026-12-17); whole suite also ran locally once, 735 passed. Not validated on the real conda:
+  the manual `git pull` case and the failed-update-is-retried case (fake-conda tests only).
 - Conda env for developing: `lmd-fiducial-matching`. After `git pull` (or when a new
   console command such as `lmd-web` was added) run `pip install -e ".[test]"` again,
   otherwise the new command does not exist (that is exactly why `lmd-web` "did nothing"
