@@ -73,6 +73,7 @@ case "$1" in
     # conda run -n NAME [--no-capture-output] COMMAND...
     shift; shift; shift
     [ "$1" = "--no-capture-output" ] && shift
+    echo "conda run $*" >> "$FAKE_DIR/calls.log"
     if [ "$1" = "lmd-web" ]; then
       n=$(cat "$FAKE_DIR/web_runs" 2>/dev/null || echo 0)
       n=$((n+1)); echo "$n" > "$FAKE_DIR/web_runs"
@@ -106,12 +107,19 @@ def world(tmp_path):
     # the launcher lives in <tool>/launcher in real life; tests point at it via
     # LMD_TOOL_DIR, so the script itself is run from the repo.
     conda = _write_executable(tmp_path / "bin" / "conda", FAKE_CONDA)
+    # A private copy of the launcher in its own "launcher" folder, so the stamp
+    # file it writes next to itself never lands in the real repository.
+    launcher = _write_executable(
+        tmp_path / "private" / "launcher" / "LMD_fiducial_matching.command",
+        _LAUNCHER.read_text(),
+    )
 
     class World:
         pass
 
     w = World()
     w.tmp, w.fake, w.remote, w.tool, w.conda = tmp_path, fake, remote, tool, conda
+    w.launcher = launcher
     w.env = dict(os.environ)
     w.env.update(
         {
@@ -133,7 +141,7 @@ def _run(world, answer=None, input_text=""):
     if answer is not None:
         env["LMD_ANSWER"] = answer
     return subprocess.run(
-        ["bash", str(_LAUNCHER)],
+        ["bash", str(world.launcher)],
         env=env,
         capture_output=True,
         text=True,
@@ -157,13 +165,11 @@ def _push_new_commit(world, name="two"):
 
 
 def test_branch_defaults_to_main_and_the_test_file_can_change_it(world, tmp_path):
-    # Copy the script to a private "launcher" folder so a launcher_branch.txt
-    # can be placed next to it without touching the real repository.
-    private = tmp_path / "private" / "launcher"
-    private.mkdir(parents=True)
-    script = _write_executable(
-        private / "LMD_fiducial_matching.command", _LAUNCHER.read_text()
-    )
+    # The world already holds a private copy of the script in its own
+    # "launcher" folder, so a launcher_branch.txt can be placed next to it
+    # without touching the real repository.
+    private = world.launcher.parent
+    script = world.launcher
     (world.fake / "envs.txt").write_text("lmd-test-env  /fake\n")
     _set_web_codes(world, 0)
     world.env.pop("LMD_BRANCH")  # this test is about the file/default logic
@@ -188,9 +194,130 @@ def test_branch_defaults_to_main_and_the_test_file_can_change_it(world, tmp_path
     assert "TEST: using branch 'development', not 'main'" in done.stdout
 
 
+def _env_calls(world) -> list[str]:
+    return [
+        c
+        for c in _calls(world)
+        if c.startswith("conda env create")
+        or c.startswith("conda env update")
+        or "pip install" in c
+    ]
+
+
+def _reset_log(world):
+    for name in ("calls.log", "web_runs"):
+        path = world.fake / name
+        if path.exists():
+            path.unlink()
+
+
+def test_first_start_creates_the_environment_and_writes_the_stamp(world):
+    _set_web_codes(world, 0)
+    done = _run(world)
+    assert done.returncode == 0, done.stdout + done.stderr
+    kinds = _env_calls(world)
+    assert any(c.startswith("conda env create") for c in kinds)
+    assert any("pip install" in c for c in kinds)
+    stamp = world.launcher.parent / ".env_stamp_lmd-test-env"
+    assert stamp.exists()
+    assert stamp.read_text().strip() != ""
+
+
+def test_the_stamp_is_only_written_after_a_successful_setup(world):
+    failing = FAKE_CONDA.replace(
+        'create) echo "$ENVNAME_CREATED" > /dev/null; echo "lmd-test-env  /fake" >> "$FAKE_DIR/envs.txt" ;;',
+        "create) exit 1 ;;",
+    )
+    assert failing != FAKE_CONDA
+    _write_executable(world.conda, failing)
+    done = _run(world)
+    assert done.returncode == 1
+    assert "did not finish" in done.stdout
+    assert not (world.launcher.parent / ".env_stamp_lmd-test-env").exists()
+
+
+def test_an_unwritable_stamp_is_reported_not_silent(world):
+    _set_web_codes(world, 0)
+    # a directory where the stamp file should be makes writing it fail
+    (world.launcher.parent / ".env_stamp_lmd-test-env").mkdir()
+    done = _run(world)
+    assert done.returncode == 0, done.stdout + done.stderr  # the tool still runs
+    assert "could not record that the setup is up to date" in done.stdout
+
+
+def test_unchanged_requirements_do_not_touch_the_environment(world):
+    _set_web_codes(world, 0)
+    assert _run(world).returncode == 0
+    _reset_log(world)
+    done = _run(world)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert _env_calls(world) == []
+    assert "requirements changed" not in done.stdout
+
+
+def test_changed_environment_yml_after_an_update_updates_the_environment(world):
+    _set_web_codes(world, 0)
+    assert _run(world).returncode == 0  # creates env + stamp
+    _reset_log(world)
+    (world.remote / "environment.yml").write_text("name: x\ndependencies: [new]\n")
+    _git(world.remote, "commit", "-q", "-am", "new dependency")
+    done = _run(world)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert "requirements changed" in done.stdout
+    kinds = _env_calls(world)
+    assert any(c.startswith("conda env update") for c in kinds)
+    assert any("pip install" in c for c in kinds)
+    # and the next start is quiet again
+    _reset_log(world)
+    assert _run(world).returncode == 0
+    assert _env_calls(world) == []
+
+
+def test_a_manual_git_pull_that_changed_requirements_is_still_noticed(world):
+    _set_web_codes(world, 0)
+    assert _run(world).returncode == 0
+    (world.remote / "pyproject.toml").write_text("[project]\nname='y'\n")
+    _git(world.remote, "commit", "-q", "-am", "dep change")
+    _git(world.tool, "pull", "-q")  # operator pulled by hand
+    _reset_log(world)
+    done = _run(world)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert any(c.startswith("conda env update") for c in _env_calls(world))
+
+
+def test_an_interrupted_environment_update_is_retried_next_start(world):
+    _set_web_codes(world, 0)
+    assert _run(world).returncode == 0
+    (world.remote / "environment.yml").write_text("name: x\ndependencies: [new]\n")
+    _git(world.remote, "commit", "-q", "-am", "new dependency")
+    # make the fake conda fail on "env update" (e.g. no internet)
+    failing = FAKE_CONDA.replace("update) : ;;", "update) exit 1 ;;")
+    _write_executable(world.conda, failing)
+    _reset_log(world)
+    done = _run(world)
+    assert done.returncode == 1
+    assert "did not finish" in done.stdout
+    assert not any(c.startswith("lmd-web run") for c in _calls(world))
+    # network back: working conda; the update is attempted again
+    _write_executable(world.conda, FAKE_CONDA)
+    _reset_log(world)
+    done = _run(world)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert any(c.startswith("conda env update") for c in _env_calls(world))
+
+
 def test_the_script_is_executable_and_has_valid_syntax():
     assert os.access(_LAUNCHER, os.X_OK)
     subprocess.run(["bash", "-n", str(_LAUNCHER)], check=True, timeout=_LIMIT)
+
+
+def test_the_stamp_file_is_ignored_by_git():
+    done = subprocess.run(
+        ["git", "check-ignore", "-q", "launcher/.env_stamp_lmd-fiducial-matching"],
+        cwd=_REPO,
+        timeout=_LIMIT,
+    )
+    assert done.returncode == 0
 
 
 def test_without_conda_it_says_so_with_the_install_link_and_stops(world):

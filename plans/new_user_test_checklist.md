@@ -140,3 +140,8 @@ the tool.
 Note for the observer: this test does NOT use the double-click launcher,
 because the launcher fetches `main` (the old code) until `development` is
 merged. The launcher was already proven on the operator's Mac.
+(2026-12-17: the launcher now also updates the conda environment by itself when
+`environment.yml` / `pyproject.toml` change. That was proven against the real
+conda in a throw-away environment, not by this tester. A tester who later pulls
+a new version and uses the launcher should see "The tool's requirements changed;
+updating the setup" once, only if the packages changed.)

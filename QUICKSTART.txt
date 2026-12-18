@@ -380,6 +380,15 @@ tool every time it starts, and opens the page in your browser. If it cannot
 check for updates it says so and asks "Run the version you have (id, date)?";
 only y runs the old version.
 
+It also keeps the environment up to date by itself. When a new version of the
+tool needs different packages, the launcher prints "The tool's requirements
+changed; updating the setup" and installs them before the page opens. This
+needs internet and can take several minutes (up to about 10); wait for it. You
+never have to run conda commands for this. If it does not finish (for example
+no internet) it says so and stops; double-click the launcher again later and it
+tries again. (Only the launcher does this; starting the page yourself with
+lmd-web does not.)
+
 On the page: choose the files (or drag them onto the boxes), type the barcode
 (or tick "Ignore barcode check"), paste the output folder, and press Run. A web
 page cannot open a folder chooser that tells the tool where the folder is, so

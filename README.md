@@ -260,6 +260,16 @@ Mac: it finds conda, creates the environment on the first start, fetches the
 the update cannot be checked or applied), and starts again when the page asks for a
 restart. See QUICKSTART.txt, step 8.
 
+The launcher also keeps the conda environment in step with the code, so nobody has to
+update it by hand. It saves a small record (`launcher/.env_stamp_<environment name>`,
+ignored by git) of the `environment.yml` + `pyproject.toml` the environment was last
+built from. On every start it compares that record with the current files; if they
+differ (after an update, after a manual `git pull`, or after an earlier setup that was
+interrupted) it runs `conda env update --prune` and `pip install -e .` before the tool
+starts, and saves the record only when both succeed (so a failed attempt is retried on
+the next start). Deleting that file simply makes the next start repeat the update once.
+Starting the tool by hand with `lmd-web` does NOT do this check; only the launcher does.
+
 ## QC checks
 
 Run by `lmd-register` (see plan Section 4.4 for details). **Blocking** checks

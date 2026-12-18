@@ -549,8 +549,11 @@ was dropped when conda was chosen as the prerequisite above.)
   ~/miniconda3, ~/anaconda3, ~/miniforge3, ~/mambaforge, /opt/..., Homebrew Caskroom;
   creates the environment on the first start; fetches `main` and fast-forwards on every
   start; if the fetch or the fast-forward fails it says so and asks "Run the version you
-  have (id, date)?" (only a clear yes runs it); updates the environment only when
-  environment.yml or pyproject.toml changed after the pull. Test hooks: LMD_CONDA,
+  have (id, date)?" (only a clear yes runs it); keeps the environment in step with
+  environment.yml + pyproject.toml automatically: a stamp file (launcher/.env_stamp_<env
+  name>, git-ignored) records the checksum it was last built from, and any mismatch (new pull, manual pull,
+  or an earlier interrupted update) triggers `conda env update --prune` + `pip install -e`
+  before the tool starts. Test hooks: LMD_CONDA,
   LMD_TOOL_DIR, LMD_ENV_NAME, LMD_ANSWER, LMD_NO_WAIT, LMD_BRANCH (used by the tests
   only; never needed by operators).
 - The version stamp (item 15) is a LABEL, never a gate: unsaved changes are labelled, an

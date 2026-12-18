@@ -9,6 +9,9 @@
 #   3. Every start: fetches the latest tool code from GitHub (the "main"
 #      branch). If that cannot be done, it says so and ASKS before running the
 #      version already installed. It never silently runs an old version.
+#      Then it checks the conda environment still matches environment.yml and
+#      pyproject.toml (a small stamp file next to this launcher records what it
+#      was built from) and updates the environment automatically if they changed.
 #   4. Starts the tool (it opens your browser). When you press "Restart for
 #      next slide" on the page, the tool ends with exit code 75 and this file
 #      goes back to step 3 so the next slide gets fresh code and a clean form.
@@ -86,22 +89,53 @@ if [ -z "$CONDA" ]; then
   wait_and_exit 1
 fi
 
-# --------------------------------------------------- 2. first-time environment
-if ! "$CONDA" env list 2>/dev/null | awk '{print $1}' | grep -qx "$ENV_NAME"; then
-  say "First start: setting up the tool (needs internet, a few minutes)..."
-  if ! "$CONDA" env create -n "$ENV_NAME" -f "$TOOL_DIR/environment.yml"; then
-    say "The setup did not finish. Check the internet connection and double-click this file again."
-    wait_and_exit 1
+# --------------------------------------------------- 2. environment up to date
+# The environment is considered up to date when a "stamp" file next to this
+# launcher (launcher/.env_stamp_<environment name>, ignored by git) matches a
+# checksum of environment.yml + pyproject.toml. The stamp is written only after
+# a successful install, so:
+#   - a changed requirements file (after any update, including a manual
+#     `git pull`) is always noticed;
+#   - an update that was interrupted (no internet, window closed) is retried
+#     on the next start instead of being forgotten.
+deps_checksum() {
+  cat "$TOOL_DIR/environment.yml" "$TOOL_DIR/pyproject.toml" 2>/dev/null | cksum | awk '{print $1 "-" $2}'
+}
+
+env_exists() {
+  "$CONDA" env list 2>/dev/null | awk '{print $1}' | grep -qx "$ENV_NAME"
+}
+
+# Kept in the tool folder (not inside the conda environment) so that finding it
+# never depends on what conda prints.
+STAMP="$SELF_DIR/.env_stamp_$ENV_NAME"
+
+ensure_environment() {
+  # Creates or updates the environment when needed; returns non-zero on failure.
+  wanted="$(deps_checksum)"
+  if ! env_exists; then
+    say "First start: setting up the tool (needs internet, a few minutes)..."
+    "$CONDA" env create -n "$ENV_NAME" -f "$TOOL_DIR/environment.yml" || return 1
+  else
+    have=""
+    [ -f "$STAMP" ] && have="$(cat "$STAMP" 2>/dev/null)"
+    if [ "$have" = "$wanted" ]; then
+      return 0
+    fi
+    say "The tool's requirements changed; updating the setup (needs internet, may take a few minutes)..."
+    "$CONDA" env update -n "$ENV_NAME" -f "$TOOL_DIR/environment.yml" --prune || return 1
   fi
-  if ! "$CONDA" run -n "$ENV_NAME" --no-capture-output pip install -e "$TOOL_DIR"; then
-    say "Installing the tool did not finish. Check the internet connection and double-click this file again."
-    wait_and_exit 1
+  "$CONDA" run -n "$ENV_NAME" --no-capture-output pip install -e "$TOOL_DIR" || return 1
+  if ! echo "$wanted" > "$STAMP" 2>/dev/null; then
+    # Not fatal (the tool works), but never silent: without the stamp the next
+    # start will repeat the setup check.
+    say "Note: could not record that the setup is up to date; the next start may repeat the setup check."
   fi
-fi
+  return 0
+}
 
 # ------------------------------------------------------------ 3. update, 4. run
 while true; do
-  deps_before="$(cat "$TOOL_DIR/environment.yml" "$TOOL_DIR/pyproject.toml" 2>/dev/null | cksum)"
   if [ "$BRANCH" = "main" ]; then
     say "Checking for a newer version of the tool..."
   else
@@ -122,14 +156,13 @@ while true; do
       say "Not started. Fix the problem above, then double-click this file again."
       wait_and_exit 1
     fi
-  else
-    deps_after="$(cat "$TOOL_DIR/environment.yml" "$TOOL_DIR/pyproject.toml" 2>/dev/null | cksum)"
-    if [ "$deps_before" != "$deps_after" ]; then
-      say "The tool's requirements changed; updating the setup..."
-      "$CONDA" env update -n "$ENV_NAME" -f "$TOOL_DIR/environment.yml" --prune \
-        && "$CONDA" run -n "$ENV_NAME" --no-capture-output pip install -e "$TOOL_DIR" \
-        || { say "Updating the setup did not finish. Check the internet connection and double-click this file again."; wait_and_exit 1; }
-    fi
+  fi
+
+  # Runs after every update attempt (also when the update was skipped, so a
+  # manual `git pull` or an earlier interrupted setup is still caught).
+  if ! ensure_environment; then
+    say "Setting up the tool did not finish. Check the internet connection and double-click this file again."
+    wait_and_exit 1
   fi
 
   "$CONDA" run -n "$ENV_NAME" --no-capture-output lmd-web

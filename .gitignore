@@ -32,3 +32,7 @@ test_input_files/set3_output*/
 
 # TEST ONLY: makes the launcher fetch another branch (see the launcher script).
 /launcher/launcher_branch.txt
+
+# The launcher's record of which environment.yml/pyproject.toml the conda
+# environment was last built from (one file per environment name).
+/launcher/.env_stamp_*

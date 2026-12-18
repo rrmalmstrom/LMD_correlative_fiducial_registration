@@ -112,9 +112,36 @@ Built, NOT yet run by the operator:
 - Items 20-21: `launcher/LMD_fiducial_matching.command` (double-click): finds conda,
   creates the environment on the first start, fetches `main` on every start, ASKS before
   running the installed version if the update cannot be checked or applied (only a clear
-  yes runs it), updates the environment only when `environment.yml` or `pyproject.toml`
-  changed, loops on exit code 75. Tested only against a fake conda and a throw-away git
-  repo (`tests/test_launcher.py`, 5 tests). NEVER tried on a real Mac by double-click.
+  yes runs it), updates the environment whenever it no longer matches `environment.yml` /
+  `pyproject.toml` (stamp-based, see the newest UPDATE below), loops on exit code 75. Tested
+  against a fake conda and a throw-away git repo (`tests/test_launcher.py`) and, for the
+  environment step, once against the real conda in a throw-away environment. NEVER tried on
+  a real Mac by double-click.
+
+## UPDATE 2026-12-17 (latest): automatic environment update, stamp-based
+
+- The operator asked that nobody ever has to update the conda environment by hand. The
+  launcher no longer compares files "before and after the git update" (that missed a manual
+  `git pull` and forgot an interrupted update). Instead a one-line STAMP file,
+  `launcher/.env_stamp_<environment name>` (git-ignored, next to the launcher), holds the
+  checksum (`cksum`) of `environment.yml` + `pyproject.toml` that the environment was last
+  SUCCESSFULLY built from.
+  On every start (after the git step, also when the operator chose to run the old version)
+  the launcher compares: environment missing -> `conda env create`; stamp missing or
+  different -> `conda env update --prune`; either way then `pip install -e` and only then the
+  stamp is written. A failed step stops with a message and leaves the stamp alone, so the next
+  start retries. If the stamp cannot be written it says so (never silent); the tool still runs.
+- REAL-CONDA FINDING (why the stamp is NOT inside the conda environment): the first design
+  stored the stamp in the environment folder, found by parsing `conda run -n NAME printenv
+  CONDA_PREFIX`. Real conda 23.9.0 prints the path followed by an EMPTY line, so the stamp was
+  silently never written (the fake conda in the tests hid this); and in a later real run the
+  stamp still was not refreshed after a successful update. Parsing conda's output was judged
+  fragile, so (operator agreed) the stamp now lives in the tool folder and no conda output is
+  parsed. If the stamp cannot be written the launcher says so (the tool still runs).
+  Validated with the real conda in a throw-away environment (`lmd-launchertest-tmp`) and a
+  throw-away git repo under /tmp.
+- Existing installs have no stamp, so each operator's first launch after pulling this does ONE
+  environment update (slow once, then quiet).
 
 ## UPDATE 2026-12-17 (later): launcher test setting; decisions
 
